@@ -11,7 +11,16 @@ if TYPE_CHECKING:
 
     from segresnet_mlx._types import Array
 
+from medmlx_core.group_norm import group_norm_affine, native_group_norm_eligible
 from medmlx_core.layout import require_ncdhw
+from medmlx_core.nax_conv import (
+    PackActivation,
+    PackedWeightCache,
+    nax_available,
+    nax_conv3d,
+    nax_conv3d_beneficial,
+    pack_weight,
+)
 from medmlx_core.ops import conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
 from medmlx_core.precision import Float32Operators
 
@@ -31,10 +40,11 @@ class SegResNet:
     no activation is applied to the output.
 
     ``precision`` selects the accumulation scheme (see the README):
-    ``"source-fp32"`` (default), ``"compensated-fp32"``, or
-    ``"compensated-fp48"``, which needs ``upsample_mode="deconv"`` and raises
-    ``ValueError`` otherwise. The first two use float32 layer boundaries;
-    ``compensated-fp48`` carries paired float32 values through the hidden layers.
+    ``"source-fp32"`` (default), ``"fast-fp32"``, ``"fast-fp16"``,
+    ``"compensated-fp32"``, or ``"compensated-fp48"``, which needs
+    ``upsample_mode="deconv"`` and raises ``ValueError`` otherwise. The first
+    four return float32 layer boundaries; ``compensated-fp48`` carries paired
+    float32 values through the hidden layers.
     """
 
     def __init__(
@@ -49,10 +59,14 @@ class SegResNet:
         self.spec = spec
         self._weights = weights
         self._mx = mx
-        self.precision = precision
+        self.precision: Precision = precision
+        self._use_nax = precision in ("fast-fp32", "fast-fp16") and nax_available(mx)
+        self._packed_cache = PackedWeightCache()
+        self._fp16_packed: dict[str, tuple[Array, Array]] = {}
+        self._zero_biases: dict[int, Array] = {}
         # Both convolution and normalization accumulation order affect sparse
         # released-checkpoint logits; correcting only one leaves amplified drift.
-        if precision == "source-fp32":
+        if precision in ("source-fp32", "fast-fp32", "fast-fp16"):
             self._operators = Float32Operators(mx, spec.num_groups, spec.norm_eps)
         elif precision == "compensated-fp32":
             from medmlx_core.compensated import CompensatedFloat32Operators as AccuracyOperators
@@ -116,7 +130,7 @@ class SegResNet:
             hidden = self.conv(hidden, f"up_samples.{stage}.0.conv", padding=0)
             if self.spec.upsample_mode == "deconv":
                 prefix = f"up_samples.{stage}.1.deconv"
-                if self.precision != "source-fp32":
+                if self.precision in ("compensated-fp32", "compensated-fp48"):
                     hidden = cast("CompensatedFloat32Operators", self._operators).conv_transpose3d(
                         hidden, self._weights[f"{prefix}.weight"], self._weights[f"{prefix}.bias"]
                     )
@@ -140,8 +154,97 @@ class SegResNet:
         hidden = self._relu(hidden)
         return self.conv(hidden, "conv_final.2.conv", padding=0, bias=True)
 
+    def _zero_bias(self, channels: int) -> Array:
+        bias = self._zero_biases.get(channels)
+        if bias is None:
+            bias = self._mx.zeros((channels,), dtype=self._mx.float32)
+            self._zero_biases[channels] = bias
+        return bias
+
+    def _nax_conv(
+        self,
+        values: Array,
+        prefix: str,
+        *,
+        affine: Array,
+        activation: PackActivation = "none",
+        residual: Array | None = None,
+        cast_output_fp32: bool = True,
+    ) -> Array:
+        weight = self._weights[f"{prefix}.weight"]
+        bias = self._zero_bias(int(weight.shape[0]))
+        if self.precision == "fast-fp16":
+            x_in = values if values.dtype == self._mx.float16 else values.astype(self._mx.float16)
+            cached = self._fp16_packed.get(prefix)
+            if cached is not None and cached[0] is weight:
+                packed = cached[1]
+            else:
+                packed = pack_weight(weight.astype(self._mx.float16), self._mx, layout="ncdhw")
+                self._fp16_packed[prefix] = (weight, packed)
+            out = nax_conv3d(
+                x_in,
+                packed,
+                bias,
+                layout="ncdhw",
+                affine=affine,
+                activation=activation,
+                residual=residual,
+                mx=self._mx,
+            )
+            return out.astype(self._mx.float32) if cast_output_fp32 else out
+        packed = self._packed_cache.get(weight, layout="ncdhw", mx=self._mx)
+        return nax_conv3d(
+            values,
+            packed,
+            bias,
+            layout="ncdhw",
+            affine=affine,
+            activation=activation,
+            residual=residual,
+            mx=self._mx,
+        )
+
     def residual(self, values: Array, prefix: str) -> Array:
         """Pre-activation residual block: (norm, ReLU, 3x3x3 conv) twice, plus the input."""
+        if self._use_nax:
+            channels = int(values.shape[1])
+            spatial = (int(values.shape[2]), int(values.shape[3]), int(values.shape[4]))
+            dtype_bits = 16 if self.precision == "fast-fp16" else 32
+            if native_group_norm_eligible(values, self.spec.num_groups) and nax_conv3d_beneficial(
+                spatial, channels, channels, fused=True, dtype_bits=dtype_bits
+            ):
+                values_contig = self._mx.contiguous(values)
+                affine1 = group_norm_affine(
+                    values_contig,
+                    self._weights[f"{prefix}.norm1.weight"],
+                    self._weights[f"{prefix}.norm1.bias"],
+                    groups=self.spec.num_groups,
+                    eps=self.spec.norm_eps,
+                    mx=self._mx,
+                )
+                hidden = self._nax_conv(
+                    values_contig,
+                    f"{prefix}.conv1.conv",
+                    affine=affine1,
+                    activation="relu",
+                    cast_output_fp32=False,
+                )
+                affine2 = group_norm_affine(
+                    hidden,
+                    self._weights[f"{prefix}.norm2.weight"],
+                    self._weights[f"{prefix}.norm2.bias"],
+                    groups=self.spec.num_groups,
+                    eps=self.spec.norm_eps,
+                    mx=self._mx,
+                )
+                return self._nax_conv(
+                    hidden,
+                    f"{prefix}.conv2.conv",
+                    affine=affine2,
+                    activation="relu",
+                    residual=values_contig,
+                    cast_output_fp32=True,
+                )
         hidden = self._norm(values, f"{prefix}.norm1")
         hidden = self._relu(hidden)
         hidden = self.conv(hidden, f"{prefix}.conv1.conv", padding=1)

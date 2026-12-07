@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from fixture_contracts import ModelFixture
 
@@ -87,3 +87,20 @@ def test_shared_deconvolution_matches_upstream_reference(mx: MlxRuntime) -> None
     )
     mx.eval(output)
     _assert_float32_reference(as_numpy(output), arrays["deconv_output"])
+
+
+@pytest.mark.parametrize("fixture_name", ["segresnet_nontrainable", "segresnet_deconv"])
+@pytest.mark.parametrize("precision", ["fast-fp32", "fast-fp16"])
+def test_fast_precisions_return_finite_fp32_logits(
+    fixture_name: str, precision: Literal["fast-fp32", "fast-fp16"], mx: MlxRuntime
+) -> None:
+    """Fast NAX precisions return finite float32 logits within expected tolerance."""
+    spec, arrays, _ = network_fixture(fixture_name)
+    network = SegResNet(spec, mlx_weights(arrays, mx), mx=mx, precision=precision)
+    output = network(mx.array(arrays["input"]))
+    mx.eval(output)
+    assert output.dtype == mx.float32
+    host = as_numpy(output)
+    assert np.isfinite(host).all()
+    atol = 1e-6 if precision == "fast-fp32" else 1e-3
+    np.testing.assert_allclose(host, arrays["output"], rtol=0, atol=atol)

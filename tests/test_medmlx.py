@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, cast
+from typing import TYPE_CHECKING, Literal, NoReturn, cast
 
 from segresnet_mlx._arrays import Float32Array, NumericArray
 from segresnet_mlx._records import RunResult, Runtime
@@ -158,3 +158,34 @@ def test_runner_matches_the_original_upstream_pipeline(
     written = read_volume(result["outputs"]["mask"])
     # The label map must agree exactly, including class priority and threshold ties.
     assert np.array_equal(written.data, arrays[f"{case}::{suffix}_mask"])
+
+
+@pytest.mark.parametrize("precision", ["fast-fp32", "fast-fp16"])
+@pytest.mark.mlx
+def test_runner_fast_precisions_report_precision_and_valid_labels(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    precision: Literal["fast-fp32", "fast-fp16"],
+) -> None:
+    """Fast NAX precisions run end-to-end through the registered runner."""
+    from segresnet_mlx._runtime import import_mlx
+
+    mx = import_mlx()
+    arrays, _ = bundle_fixture("renal")
+    spec = segresnet_spec(json.loads(str(arrays["runner_decoder::spec"])))
+    monkeypatch.setitem(BUNDLES, RENAL, replace(BUNDLES[RENAL], spec=spec, roi_size=(8, 8, 8)))
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    mx.save_safetensors(
+        str(weights / WEIGHTS_NAME), mlx_weights(arrays, mx, "runner_decoder::weight::")
+    )
+    result = run(
+        image_paths=write_inputs(tmp_path, "renal", "axis"),
+        weights_path=str(weights),
+        output_dir=str(tmp_path / f"out_{precision}"),
+        precision=precision,
+    )
+    assert result["details"]["precision"] == precision
+    validate_outputs(result)
+    written = read_volume(result["outputs"]["mask"])
+    assert set(np.unique(written.data).tolist()) <= set(BUNDLES[RENAL].labels)

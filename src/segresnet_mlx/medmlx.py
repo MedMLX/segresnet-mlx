@@ -171,8 +171,8 @@ def run(
             published in ``MedMLX/segresnet-renal-cect-mlx``; ``None`` downloads it
             into the shared MedMLX cache. Hub-cache symlinks keep their file name.
         overwrite: Replace an existing ``mask.nii.gz`` when true; defaults to false.
-        precision: ``source-fp32`` (default), ``compensated-fp32`` or
-            ``compensated-fp48``.
+        precision: ``source-fp32`` (default), ``fast-fp32``, ``fast-fp16``,
+            ``compensated-fp32`` or ``compensated-fp48``.
         streaming: Use bounded blending intermediates and temporary mapped logits.
             The final label volume remains resident; defaults to False.
         scratch_dir: Existing parent folder for temporary maps when streaming is
@@ -292,7 +292,13 @@ def _check_arguments(
 
     Returns the input files by channel, in network order, and the mask path.
     """
-    if precision not in {"source-fp32", "compensated-fp32", "compensated-fp48"}:
+    if precision not in {
+        "source-fp32",
+        "fast-fp32",
+        "fast-fp16",
+        "compensated-fp32",
+        "compensated-fp48",
+    }:
         raise InvalidInputError(f"Unknown SegResNet precision {precision!r}")
     sources = input_channels(image_paths, config.channels)
     if not isinstance(cast(object, streaming), bool):
