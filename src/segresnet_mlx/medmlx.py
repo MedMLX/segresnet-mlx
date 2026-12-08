@@ -455,7 +455,9 @@ def predict(
         logits = (
             predict_wide_logits(network, host, window, mx=mx, workspace=workspace)
             if network.precision == "compensated-fp48"
-            else BundlePredictor(network, mx=mx).predict_logits(host, window, workspace=workspace)
+            else BundlePredictor(network, mx=mx).predict_logits(
+                host, window, workspace=workspace, accumulation="mlx"
+            )
         )
     except (RuntimeError, ValueError) as error:
         raise ModelExecutionError(f"SegResNet MLX inference failed: {error}") from error

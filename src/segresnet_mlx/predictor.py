@@ -269,6 +269,31 @@ class BundlePredictor:
                 # One constant-weight window contributes its logits exactly once;
                 # blending would only copy and divide the same full volume.
                 return self._forward_validated_window(window)[(slice(None), slice(None), *crop)]
+            if accumulation == "mlx" and self.telemetry is None:
+                try:
+                    return sliding_window_inference(
+                        host,
+                        configuration.roi_size,
+                        configuration.sw_batch_size,
+                        self.network,
+                        overlap=configuration.overlap,
+                        mode=configuration.mode,
+                        padding_mode=configuration.padding_mode,
+                        predictor_input="mlx",
+                        # MLX reduction kernels depend on layout. Match MONAI's sliced
+                        # batch-one input without a second padded volume or patch copy.
+                        preserve_window_strides=True,
+                        workspace=workspace,
+                        accumulation="mlx",
+                        overlap_prediction=True,
+                        check_finite=True,
+                    )
+                except ValueError as error:
+                    if "non-finite" in str(error):
+                        raise RuntimeError(
+                            f"{self.network_label} produced non-finite logits"
+                        ) from error
+                    raise
             accumulation_options: AccumulationOptions = (
                 {"accumulation": "mlx"} if accumulation == "mlx" else {}
             )

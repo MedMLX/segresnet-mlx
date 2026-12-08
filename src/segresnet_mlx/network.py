@@ -19,7 +19,6 @@ from medmlx_core.nax_conv import (
     nax_available,
     nax_conv3d,
     nax_conv3d_beneficial,
-    pack_weight,
 )
 from medmlx_core.ops import conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
 from medmlx_core.precision import Float32Operators
@@ -62,7 +61,6 @@ class SegResNet:
         self.precision: Precision = precision
         self._use_nax = precision in ("fast-fp32", "fast-fp16") and nax_available(mx)
         self._packed_cache = PackedWeightCache()
-        self._fp16_packed: dict[str, tuple[Array, Array]] = {}
         self._zero_biases: dict[int, Array] = {}
         # Both convolution and normalization accumulation order affect sparse
         # released-checkpoint logits; correcting only one leaves amplified drift.
@@ -175,12 +173,9 @@ class SegResNet:
         bias = self._zero_bias(int(weight.shape[0]))
         if self.precision == "fast-fp16":
             x_in = values if values.dtype == self._mx.float16 else values.astype(self._mx.float16)
-            cached = self._fp16_packed.get(prefix)
-            if cached is not None and cached[0] is weight:
-                packed = cached[1]
-            else:
-                packed = pack_weight(weight.astype(self._mx.float16), self._mx, layout="ncdhw")
-                self._fp16_packed[prefix] = (weight, packed)
+            packed = self._packed_cache.get(
+                weight, layout="ncdhw", dtype=self._mx.float16, mx=self._mx
+            )
             out = nax_conv3d(
                 x_in,
                 packed,
