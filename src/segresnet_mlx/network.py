@@ -22,6 +22,7 @@ from medmlx_core.nax_conv import (
 )
 from medmlx_core.ops import conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
 from medmlx_core.precision import Float32Operators
+from medmlx_core.small_channel_conv import small_channel_conv3d, small_channel_conv3d_eligible
 
 from segresnet_mlx.topology import Precision, SegResNetSpec
 
@@ -282,10 +283,39 @@ class SegResNet:
         bias: bool = False,
     ) -> Array:
         """Convolve with ``{prefix}.weight`` (plus ``{prefix}.bias`` if ``bias``)."""
+        weight = self._weights[f"{prefix}.weight"]
+        bias_array = self._weights.get(f"{prefix}.bias") if bias else None
+        if self.precision in ("fast-fp32", "fast-fp16") and weight.ndim == 5:
+            spatial = (int(values.shape[2]), int(values.shape[3]), int(values.shape[4]))
+            c_in, c_out = int(weight.shape[1]), int(weight.shape[0])
+            if (
+                self._use_nax
+                and padding == 1
+                and stride == 1
+                and tuple(int(n) for n in weight.shape[2:]) == (3, 3, 3)
+                and nax_conv3d_beneficial(spatial, c_in, c_out, fused=False, dtype_bits=32)
+            ):
+                return nax_conv3d(
+                    self._mx.contiguous(values),
+                    self._packed_cache.get(weight, layout="ncdhw", mx=self._mx),
+                    self._zero_bias(c_out) if bias_array is None else bias_array,
+                    layout="ncdhw",
+                    mx=self._mx,
+                )
+            if small_channel_conv3d_eligible(
+                values,
+                weight,
+                layout="ncdhw",
+                padding=padding,
+                stride=stride,
+            ):
+                return small_channel_conv3d(
+                    values, weight, bias_array, layout="ncdhw", mx=self._mx
+                )
         return self._operators.conv(
             values,
-            self._weights[f"{prefix}.weight"],
-            self._weights.get(f"{prefix}.bias") if bias else None,
+            weight,
+            bias_array,
             padding=padding,
             stride=stride,
         )

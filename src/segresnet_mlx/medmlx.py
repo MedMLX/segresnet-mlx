@@ -337,7 +337,11 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
                 first_pixdim, pixdim, atol=1e-3
             )
         resampled, resampled_affine = spacing(
-            oriented, affine, _RENAL_SPACING, spatial_size=output_shape if should_match else None
+            oriented,
+            affine,
+            _RENAL_SPACING,
+            spatial_size=output_shape if should_match else None,
+            backend="metal",
         )
         if output_shape is None:
             output_shape = resampled.shape[1:]
