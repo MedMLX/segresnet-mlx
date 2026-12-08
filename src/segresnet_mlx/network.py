@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
     from segresnet_mlx._types import Array
 
-from medmlx_core.group_norm import group_norm_affine, native_group_norm_eligible
+from medmlx_core.group_norm import group_norm_affine, native_group_norm, native_group_norm_eligible
 from medmlx_core.layout import require_ncdhw
 from medmlx_core.nax_conv import (
     PackActivation,
@@ -20,7 +20,7 @@ from medmlx_core.nax_conv import (
     nax_conv3d,
     nax_conv3d_beneficial,
 )
-from medmlx_core.ops import conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
+from medmlx_core.ops import conv3d_ncdhw, conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
 from medmlx_core.precision import Float32Operators
 from medmlx_core.small_channel_conv import small_channel_conv3d, small_channel_conv3d_eligible
 
@@ -60,8 +60,12 @@ class SegResNet:
         self._weights = weights
         self._mx = mx
         self.precision: Precision = precision
-        self._use_nax = precision in ("fast-fp32", "fast-fp16") and nax_available(mx)
+        self._is_fast = precision in ("fast-fp32", "fast-fp16")
+        self._fast_fp16 = precision == "fast-fp16"
+        self._use_nax = self._is_fast and nax_available(mx)
         self._packed_cache = PackedWeightCache()
+        self._fp16_weights: dict[str, Array] = {}
+        self._1x1_weights: dict[tuple[str, bool], Array] = {}
         self._zero_biases: dict[int, Array] = {}
         # Both convolution and normalization accumulation order affect sparse
         # released-checkpoint logits; correcting only one leaves amplified drift.
@@ -117,41 +121,70 @@ class SegResNet:
             raise ValueError(f"SegResNet spatial sizes must be divisible by {divisor}")
         hidden = self.conv(values, "convInit.conv", padding=1)
         skips: list[Array] = []
+        num_up = len(self.spec.blocks_up)
         for stage, block_count in enumerate(self.spec.blocks_down):
             if stage > 0:
                 hidden = self.conv(hidden, f"down_layers.{stage}.0.conv", padding=1, stride=2)
-            block_offset = 1
             for block in range(block_count):
-                hidden = self.residual(hidden, f"down_layers.{stage}.{block + block_offset}")
-            skips.append(hidden)
+                hidden = self.residual(hidden, f"down_layers.{stage}.{block + 1}")
+            if stage < num_up:
+                skips.append(hidden)
 
         for stage, block_count in enumerate(self.spec.blocks_up):
             hidden = self.conv(hidden, f"up_samples.{stage}.0.conv", padding=0)
             if self.spec.upsample_mode == "deconv":
-                prefix = f"up_samples.{stage}.1.deconv"
-                if self.precision in ("compensated-fp32", "compensated-fp48"):
-                    hidden = cast("CompensatedFloat32Operators", self._operators).conv_transpose3d(
-                        hidden, self._weights[f"{prefix}.weight"], self._weights[f"{prefix}.bias"]
-                    )
-                else:
-                    hidden = conv_transpose3d_ncdhw(
-                        hidden,
-                        self._weights[f"{prefix}.weight"],
-                        self._weights[f"{prefix}.bias"],
-                        padding=0,
-                        output_padding=0,
-                        stride=2,
-                        mx=self._mx,
-                    )
-                hidden = self._add(hidden, skips[-(stage + 2)])
+                hidden = self._deconv(hidden, f"up_samples.{stage}.1.deconv")
             else:
-                hidden = upsample_trilinear_ncdhw(hidden, mx=self._mx) + skips[-(stage + 2)]
+                hidden = upsample_trilinear_ncdhw(hidden, mx=self._mx)
+                if self._fast_fp16 and hidden.dtype != self._mx.float16:
+                    hidden = hidden.astype(self._mx.float16)
+            hidden = self._add(hidden, skips.pop())
             for block in range(block_count):
                 hidden = self.residual(hidden, f"up_layers.{stage}.{block}")
 
         hidden = self._norm(hidden, "conv_final.0")
         hidden = self._relu(hidden)
-        return self.conv(hidden, "conv_final.2.conv", padding=0, bias=True)
+        if hidden.dtype != self._mx.float32:
+            hidden = hidden.astype(self._mx.float32)
+        return self.conv(hidden, "conv_final.2.conv", padding=0, bias=True, fp16=False)
+
+    def _as_fp16(self, values: Array) -> Array:
+        return values if values.dtype == self._mx.float16 else values.astype(self._mx.float16)
+
+    def _weight(self, key: str, *, fp16: bool = False) -> Array:
+        if not fp16:
+            return self._weights[key]
+        cached = self._fp16_weights.get(key)
+        if cached is None:
+            source = self._weights[key]
+            cached = source if source.dtype == self._mx.float16 else source.astype(self._mx.float16)
+            self._fp16_weights[key] = cached
+        return cached
+
+    def _weight_1x1(self, key: str, out_channels: int, in_channels: int, *, fp16: bool) -> Array:
+        cache_key = (key, fp16)
+        cached = self._1x1_weights.get(cache_key)
+        if cached is None:
+            cached = self._mx.reshape(self._weight(key, fp16=fp16), (out_channels, in_channels))
+            self._1x1_weights[cache_key] = cached
+        return cached
+
+    def _deconv(self, values: Array, prefix: str) -> Array:
+        if self.precision in ("compensated-fp32", "compensated-fp48"):
+            return cast("CompensatedFloat32Operators", self._operators).conv_transpose3d(
+                values, self._weights[f"{prefix}.weight"], self._weights[f"{prefix}.bias"]
+            )
+        fp16 = self._fast_fp16
+        x_in = self._as_fp16(values) if fp16 else values
+        return conv_transpose3d_ncdhw(
+            x_in,
+            self._weight(f"{prefix}.weight", fp16=fp16),
+            self._weight(f"{prefix}.bias", fp16=fp16),
+            padding=0,
+            output_padding=0,
+            stride=2,
+            mx=self._mx,
+        )
 
     def _zero_bias(self, channels: int) -> Array:
         bias = self._zero_biases.get(channels)
@@ -168,16 +201,15 @@ class SegResNet:
         affine: Array,
         activation: PackActivation = "none",
         residual: Array | None = None,
-        cast_output_fp32: bool = True,
     ) -> Array:
         weight = self._weights[f"{prefix}.weight"]
         bias = self._zero_bias(int(weight.shape[0]))
-        if self.precision == "fast-fp16":
-            x_in = values if values.dtype == self._mx.float16 else values.astype(self._mx.float16)
+        if self._fast_fp16:
+            x_in = self._as_fp16(values)
             packed = self._packed_cache.get(
                 weight, layout="ncdhw", dtype=self._mx.float16, mx=self._mx
             )
-            out = nax_conv3d(
+            return nax_conv3d(
                 x_in,
                 packed,
                 bias,
@@ -187,7 +219,6 @@ class SegResNet:
                 residual=residual,
                 mx=self._mx,
             )
-            return out.astype(self._mx.float32) if cast_output_fp32 else out
         packed = self._packed_cache.get(weight, layout="ncdhw", mx=self._mx)
         return nax_conv3d(
             values,
@@ -203,13 +234,14 @@ class SegResNet:
     def residual(self, values: Array, prefix: str) -> Array:
         """Pre-activation residual block: (norm, ReLU, 3x3x3 conv) twice, plus the input."""
         if self._use_nax:
-            channels = int(values.shape[1])
-            spatial = (int(values.shape[2]), int(values.shape[3]), int(values.shape[4]))
-            dtype_bits = 16 if self.precision == "fast-fp16" else 32
-            if native_group_norm_eligible(values, self.spec.num_groups) and nax_conv3d_beneficial(
+            x_in = self._as_fp16(values) if self._fast_fp16 else values
+            channels = int(x_in.shape[1])
+            spatial = (int(x_in.shape[2]), int(x_in.shape[3]), int(x_in.shape[4]))
+            dtype_bits = 16 if self._fast_fp16 else 32
+            if native_group_norm_eligible(x_in, self.spec.num_groups) and nax_conv3d_beneficial(
                 spatial, channels, channels, fused=True, dtype_bits=dtype_bits
             ):
-                values_contig = self._mx.contiguous(values)
+                values_contig = self._mx.contiguous(x_in)
                 affine1 = group_norm_affine(
                     values_contig,
                     self._weights[f"{prefix}.norm1.weight"],
@@ -223,7 +255,6 @@ class SegResNet:
                     f"{prefix}.conv1.conv",
                     affine=affine1,
                     activation="relu",
-                    cast_output_fp32=False,
                 )
                 affine2 = group_norm_affine(
                     hidden,
@@ -239,7 +270,6 @@ class SegResNet:
                     affine=affine2,
                     activation="relu",
                     residual=values_contig,
-                    cast_output_fp32=True,
                 )
         hidden = self._norm(values, f"{prefix}.norm1")
         hidden = self._relu(hidden)
@@ -269,9 +299,20 @@ class SegResNet:
 
     def _norm(self, values: Array, prefix: str) -> Array:
         """Apply group normalization using the weights at the given prefix."""
-        return self._operators.norm(
-            values, self._weights[f"{prefix}.weight"], self._weights[f"{prefix}.bias"]
-        )
+        weight = self._weights[f"{prefix}.weight"]
+        bias = self._weights[f"{prefix}.bias"]
+        if self._is_fast and native_group_norm_eligible(values, self.spec.num_groups):
+            return native_group_norm(
+                values,
+                weight,
+                bias,
+                groups=self.spec.num_groups,
+                eps=self.spec.norm_eps,
+                silu=False,
+                mx=self._mx,
+            )
+        x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
+        return self._operators.norm(x_in, weight, bias)
 
     def conv(
         self,
@@ -281,39 +322,77 @@ class SegResNet:
         padding: int,
         stride: int = 1,
         bias: bool = False,
+        fp16: bool | None = None,
     ) -> Array:
         """Convolve with ``{prefix}.weight`` (plus ``{prefix}.bias`` if ``bias``)."""
-        weight = self._weights[f"{prefix}.weight"]
-        bias_array = self._weights.get(f"{prefix}.bias") if bias else None
-        if self.precision in ("fast-fp32", "fast-fp16") and weight.ndim == 5:
+        weight_key = f"{prefix}.weight"
+        bias_key = f"{prefix}.bias"
+        weight = self._weights[weight_key]
+        bias_array = self._weights.get(bias_key) if bias else None
+        if self._is_fast and weight.ndim == 5:
             spatial = (int(values.shape[2]), int(values.shape[3]), int(values.shape[4]))
             c_in, c_out = int(weight.shape[1]), int(weight.shape[0])
+            kernel = (int(weight.shape[2]), int(weight.shape[3]), int(weight.shape[4]))
+            use_fp16 = self._fast_fp16 if fp16 is None else fp16
+            dtype_bits = 16 if use_fp16 else 32
+            if kernel == (1, 1, 1) and padding == 0 and stride == 1:
+                x_in = self._as_fp16(values) if use_fp16 else values
+                w_2d = self._weight_1x1(weight_key, c_out, c_in, fp16=use_fp16)
+                batch, _, depth, height, width = (int(s) for s in x_in.shape)
+                flat = self._mx.reshape(x_in, (batch, c_in, depth * height * width))
+                out = self._mx.reshape(
+                    self._mx.matmul(w_2d, flat), (batch, c_out, depth, height, width)
+                )
+                if bias_array is not None:
+                    b_in = self._weight(bias_key, fp16=use_fp16)
+                    out = out + self._mx.reshape(b_in, (1, c_out, 1, 1, 1))
+                return out
             if (
                 self._use_nax
                 and padding == 1
-                and stride == 1
-                and tuple(int(n) for n in weight.shape[2:]) == (3, 3, 3)
-                and nax_conv3d_beneficial(spatial, c_in, c_out, fused=False, dtype_bits=32)
+                and kernel == (3, 3, 3)
+                and (
+                    stride == 2
+                    or (
+                        stride == 1
+                        and nax_conv3d_beneficial(
+                            spatial, c_in, c_out, fused=False, dtype_bits=dtype_bits
+                        )
+                    )
+                )
             ):
-                return nax_conv3d(
-                    self._mx.contiguous(values),
-                    self._packed_cache.get(weight, layout="ncdhw", mx=self._mx),
-                    self._zero_bias(c_out) if bias_array is None else bias_array,
+                x_in = self._as_fp16(values) if use_fp16 else values
+                packed = self._packed_cache.get(
+                    weight,
                     layout="ncdhw",
+                    dtype=self._mx.float16 if use_fp16 else None,
                     mx=self._mx,
                 )
-            if small_channel_conv3d_eligible(
-                values,
-                weight,
-                layout="ncdhw",
-                padding=padding,
-                stride=stride,
+                return nax_conv3d(
+                    self._mx.contiguous(x_in),
+                    packed,
+                    self._zero_bias(c_out) if bias_array is None else bias_array,
+                    layout="ncdhw",
+                    stride=stride,
+                    mx=self._mx,
+                )
+            if (
+                stride == 1
+                and not use_fp16
+                and small_channel_conv3d_eligible(
+                    values, weight, layout="ncdhw", padding=padding, stride=stride
+                )
             ):
                 return small_channel_conv3d(
                     values, weight, bias_array, layout="ncdhw", mx=self._mx
                 )
+            x_in = self._as_fp16(values) if use_fp16 else values
+            w_in = self._weight(weight_key, fp16=use_fp16)
+            b_in = self._weight(bias_key, fp16=use_fp16) if bias_array is not None else None
+            return conv3d_ncdhw(x_in, w_in, b_in, padding=padding, stride=stride, mx=self._mx)
+        x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
         return self._operators.conv(
-            values,
+            x_in,
             weight,
             bias_array,
             padding=padding,

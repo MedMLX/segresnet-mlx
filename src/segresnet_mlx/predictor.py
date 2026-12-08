@@ -158,10 +158,6 @@ class BundlePredictor:
                 self.telemetry.fail(error)
             raise
 
-    def _forward_window(self, values: HostArray | Array) -> Float32Array:
-        """Validate one standalone window and explicitly export finite host logits."""
-        return self._forward_validated_window(self._host_input(values))
-
     def _forward_validated_mlx(self, values: Array) -> Array:
         """Run validated float32 MLX input and check logits on device."""
         logits = self.network(values)

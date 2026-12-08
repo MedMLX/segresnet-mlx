@@ -27,12 +27,11 @@ from medmlx_core.geometry import affine_to_spacing
 from medmlx_core.outputs import artifact
 from medmlx_core.transforms import (
     axis_codes,
-    correct_nifti_header,
     orient,
     scale_intensity_range,
     spacing,
 )
-from medmlx_core.volumes import read_volume, write_volume
+from medmlx_core.volumes import read_monai_volume, write_volume
 from medmlx_core.weights import weights_file, weights_revision
 
 from segresnet_mlx import transforms
@@ -209,11 +208,14 @@ def run(
     weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
+    reference_shape = volumes[0].shape
+    reference_affine = volumes[0].affine
     from segresnet_mlx.weights import load_network
 
     network = load_network(weights, spec=config.spec, precision=precision)
     loaded = time.perf_counter()
     image, inverse = preprocess_renal(volumes)
+    del volumes
     prepared = time.perf_counter()
     if streaming:
         from medmlx_core.volume_workspace import VolumeWorkspace
@@ -233,11 +235,10 @@ def run(
             if workspace is None
             else postprocess_streaming(logits[0], inverse)
         )
-    _validate_mask(mask, volumes[0], config)
-    affine, dtype = volumes[0].affine, config.output_dtype
-    publish({mask_path: lambda path: write_volume(path, mask, affine, dtype=dtype)})
+    present = _validate_mask(mask, reference_shape, config)
+    dtype = config.output_dtype
+    publish({mask_path: lambda path: write_volume(path, mask, reference_affine, dtype=dtype)})
     finished = time.perf_counter()
-    present = sorted(int(value) for value in np.unique(mask))
     return {
         "outputs": {"mask": mask_path.as_posix()},
         "artifacts": {
@@ -255,7 +256,7 @@ def run(
             "streaming": streaming,
             "labels": {str(value): name for value, name in config.labels.items()},
             "labels_present": present,
-            "input_shape": list(volumes[0].shape),
+            "input_shape": list(reference_shape),
             "network_input_shape": list(image.shape[2:]),
             "output_dtype": np.dtype(config.output_dtype).name,
             "sliding_window": {
@@ -333,7 +334,7 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
             first_shape, first_pixdim = oriented.shape[1:], pixdim
             should_match = False
         else:
-            should_match = np.allclose(first_shape, oriented.shape[1:]) and np.allclose(
+            should_match = first_shape == oriented.shape[1:] and np.allclose(
                 first_pixdim, pixdim, atol=1e-3
             )
         resampled, resampled_affine = spacing(
@@ -354,6 +355,22 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
     return image[None], record
 
 
+def _check_renal_logits(logits: Float32Array, caller: str) -> None:
+    """Require channel-first 4D logits with background plus at least one foreground class."""
+    if logits.ndim != 4 or logits.shape[0] <= 1:
+        raise ValueError(f"{caller} requires (C, D, H, W) logits with C >= 2; got {logits.shape}")
+
+
+def _invert_and_threshold(
+    logits: Float32Array, inverse: SpatialInverse
+) -> np.ndarray[tuple[int, ...], np.dtype[np.bool_]]:
+    """Invert spatial resampling and orientation on foreground logits, then threshold sigmoid."""
+    values, affine = transforms.invert_spacing(logits, inverse.affine, inverse.resampling)
+    values, _ = orient(values, affine, inverse.orientation)
+    # Preserve float32 sigmoid rounding at the threshold, including near-negative logits.
+    return transforms.sigmoid_threshold_mask(values)
+
+
 def postprocess_renal(logits: Float32Array, inverse: SpatialInverse) -> Float32Array:
     """``Invertd`` (0.8 mm grid back to the source grid), sigmoid, 0.5, ``MergeClassesd``.
 
@@ -361,14 +378,14 @@ def postprocess_renal(logits: Float32Array, inverse: SpatialInverse) -> Float32A
     map (values 0-5) on the source grid. The inversion is applied to the logits
     before the sigmoid, in the bundle's order.
     """
+    _check_renal_logits(logits, "postprocess_renal")
     # Background never contributes to the final class map.
-    values, affine = transforms.invert_spacing(logits[1:], inverse.affine, inverse.resampling)
-    values, _ = orient(values, affine, inverse.orientation)
-    # Preserve float32 sigmoid rounding at the threshold, including near-negative logits.
-    active = transforms.sigmoid_threshold_mask(values)
-    # Foreground channels correspond to class IDs 1..5; the first active one wins.
-    first_active = np.argmax(active, axis=0) + 1
-    return np.where(np.any(active, axis=0), first_active, 0).astype(np.float32)
+    active = _invert_and_threshold(logits[1:], inverse)
+    # Foreground channels correspond to class IDs 1..K; the first active one wins.
+    labels = np.zeros(active.shape[1:], dtype=np.float32)
+    for channel in range(active.shape[0], 0, -1):
+        np.copyto(labels, np.float32(channel), where=active[channel - 1])
+    return labels
 
 
 def postprocess_streaming(logits: Float32Array, inverse: SpatialInverse) -> Float32Array:
@@ -377,17 +394,13 @@ def postprocess_streaming(logits: Float32Array, inverse: SpatialInverse) -> Floa
     Each foreground channel is inverted, thresholded and merged in turn; a voxel keeps
     the first channel that claims it, as ``MergeClassesd`` does.
     """
-    labels: Float32Array | None = None
-    for channel in range(1, logits.shape[0]):
-        values, affine = transforms.invert_spacing(
-            logits[channel : channel + 1], inverse.affine, inverse.resampling
-        )
-        values, _ = orient(values, affine, inverse.orientation)
-        active = transforms.sigmoid_threshold_mask(values)[0]
-        if labels is None:
-            labels = np.zeros(active.shape, dtype=np.float32)
+    _check_renal_logits(logits, "postprocess_streaming")
+    first = _invert_and_threshold(logits[1:2], inverse)[0]
+    labels = np.zeros(first.shape, dtype=np.float32)
+    np.copyto(labels, np.float32(1), where=first)
+    for channel in range(2, logits.shape[0]):
+        active = _invert_and_threshold(logits[channel : channel + 1], inverse)[0]
         labels[(labels == 0) & active] = channel
-    assert labels is not None
     return labels
 
 
@@ -412,26 +425,10 @@ def load_inputs(roles: list[tuple[str, str | Path | None]]) -> list[Volume]:
 
 
 def load_volume(path: Path, role: str) -> Volume:
-    """MONAI's nibabel ``LoadImage``: read through ``read_volume``, then correct the header.
-
-    ``read_volume`` admits finite, real, float32-representable 3D voxels on an
-    invertible grid and converts meter and micron headers to mm. The header
-    correction rounds replaced forms in the header's float type, float64 for NIfTI-2.
-    """
-    volume = read_volume(path, role=role)
-    # NIfTI-2 headers are 540 bytes and store their fields in float64.
-    header_float = np.float64 if int(volume.header["sizeof_hdr"]) == 540 else np.float32
-    affine, _ = correct_nifti_header(
-        volume.affine,
-        volume.zooms,
-        volume.sform,
-        volume.sform_code,
-        volume.qform,
-        volume.qform_code,
-        header_float=header_float,
-    )
+    """MONAI's nibabel ``LoadImage`` via ``medmlx_core.volumes.read_monai_volume``."""
+    volume = read_monai_volume(path, role=role)
     depth, height, width = volume.data.shape
-    return Volume(path=path, shape=(depth, height, width), affine=affine, data=volume.data)
+    return Volume(path=path, shape=(depth, height, width), affine=volume.affine, data=volume.data)
 
 
 def predict(
@@ -468,14 +465,24 @@ def predict(
     return logits, {"device": str(mx.default_device()), "peak_bytes": mx.get_peak_memory()}
 
 
-def _validate_mask(mask: MaskArray, reference: Volume, config: Bundle) -> None:
-    """Require the source grid and only the bundle's labels."""
-    if tuple(mask.shape) != reference.shape:
+def _validate_mask(
+    mask: MaskArray, expected_shape: tuple[int, int, int], config: Bundle
+) -> list[int]:
+    """Require the source grid and only the bundle's labels, returning sorted present labels."""
+    if tuple(mask.shape) != expected_shape:
         raise ModelExecutionError(
-            f"SegResNet mask shape {tuple(mask.shape)} is not the input shape {reference.shape}"
+            f"SegResNet mask shape {tuple(mask.shape)} is not the input shape {expected_shape}"
         )
-    if not set(np.unique(mask).tolist()) <= set(config.labels):
+    present: list[int] = []
+    matched = 0
+    for label in sorted(config.labels):
+        hits = int(np.count_nonzero(mask == label))
+        if hits:
+            present.append(label)
+            matched += hits
+    if matched != mask.size:
         raise ModelExecutionError("SegResNet exported labels outside the bundle contract")
+    return present
 
 
 __all__ = ["BUNDLES", "OUTPUT_NAME", "RENAL_CECT_MODEL", "run"]
