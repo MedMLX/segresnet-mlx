@@ -8,6 +8,8 @@ from typing import cast
 import numpy as np
 import pytest
 from fixture_contracts import from_numpy
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from medmlx_core.volumes import read_volume, write_volume
 from reference_data import (
     BUNDLE_INPUT_KEYS,
@@ -60,20 +62,32 @@ def test_trilinear_rounding_at_float32_midpoint(separable: bool) -> None:
     np.testing.assert_array_equal(actual, expected)
 
 
-def test_sigmoid_avoids_overflow_and_preserves_source_threshold_rounding() -> None:
+@given(seed=st.integers(0, 2**32 - 1), dense_near_zero=st.booleans())
+@settings(max_examples=24, deadline=None)
+def test_sigmoid_avoids_overflow_and_preserves_source_threshold_rounding(
+    seed: int, dense_near_zero: bool,
+) -> None:
     """Compare extreme sigmoid values and threshold decisions with Torch."""
     limit = np.finfo(np.float32).max
     values = np.array(
         [-limit, -1000, -100, -90, -80, -1, -1e-7, 0, 1e-7, 1, 80, 90, 100, limit],
         dtype=np.float32,
     )
+    rng = np.random.default_rng(seed)
+    near = rng.uniform(-1e-6, 0, 4096).astype(np.float32)
+    if dense_near_zero:
+        values = np.concatenate((near, values))
+    else:
+        far = rng.uniform(-1200, 1200, 4096).astype(np.float32)
+        values = np.concatenate((far, values, near[:32]))
     expected = from_numpy(values).sigmoid().numpy()
     with np.errstate(over="raise", invalid="raise"):
         actual = transforms.sigmoid(values)
+        mask = transforms.sigmoid_threshold_mask(values)
     assert actual.dtype == np.float32
     assert np.isfinite(actual).all()
     np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
-    np.testing.assert_array_equal(transforms.threshold(actual), expected >= 0.5)
+    np.testing.assert_array_equal(mask, expected >= 0.5)
 
 
 @pytest.mark.parametrize("case", CASES)

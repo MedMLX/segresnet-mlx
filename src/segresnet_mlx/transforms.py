@@ -4,7 +4,7 @@
 ``medmlx_core`` supplies header correction, ``Orientation``, forward ``Spacing``
 and ``ScaleIntensityRange``. This module keeps the inverse of ``Spacing``, which
 the bundle's ``Invertd`` replays, ``ConcatImages``, ``Activations(sigmoid=True)``,
-``AsDiscrete(threshold=0.5)`` and ``MergeClassesd``. Spatial resampling follows
+and ``AsDiscrete(threshold=0.5)``. Spatial resampling follows
 MONAI's ``AffineTransform`` path, that is ``torch.nn.functional.affine_grid`` and
 trilinear ``grid_sample`` with border padding and ``align_corners=False``, computed
 in float64 as ``Spacing`` does and returned as float32. Core's resampler rounds
@@ -112,11 +112,6 @@ def sigmoid(data: Float32Array) -> Float32Array:
     return result
 
 
-def threshold(data: Float32Array, value: float = 0.5) -> Float32Array:
-    """``AsDiscrete(threshold=value)``: ``x >= value`` as float32."""
-    return (data >= value).astype(np.float32)
-
-
 def sigmoid_threshold_mask(data: Float32Array) -> npt.NDArray[np.bool_]:
     """Threshold float32 sigmoid at 0.5 without exponentiating distant logits."""
     sample = data.flat[::1024]
@@ -130,20 +125,6 @@ def sigmoid_threshold_mask(data: Float32Array) -> npt.NDArray[np.bool_]:
     # At or below -0.001 the result is safely below the threshold.
     active[near_negative] = sigmoid(data[near_negative]) >= np.float32(0.5)
     return active
-
-
-def merge_classes(binary: Float32Array) -> Float32Array:
-    """The renal bundle's ``MergeClassesd``: the lowest nonzero channel index wins.
-
-    Returns a float32 ``(1, *spatial)`` label map; channel 0 contributes nothing.
-    """
-    weighted = binary * np.arange(binary.shape[0], dtype=np.float32).reshape(
-        -1, *([1] * (binary.ndim - 1))
-    )
-    merged = weighted[0]
-    for channel in weighted[1:]:
-        merged = merged + channel * ~((merged != 0) & (channel != 0))
-    return merged[None].astype(np.float32, copy=False)
 
 
 def _normalize_transform(shape: Sequence[int]) -> Float64Array:
