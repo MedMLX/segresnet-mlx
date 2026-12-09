@@ -85,8 +85,8 @@ RENAL_CECT_MODEL = {
     "label": "SegResNet renal CECT",
     "task": "segmentation",
     "run": "segresnet_mlx.medmlx:run",
-    # Measured MLX peak for a 478x277x161 three-phase CT; larger inputs need more.
-    "peak_memory_gb": 4.1,
+    # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
+    "peak_memory_gb": 2.9,
     "summary": "Renal structures from arterial, venous and excretory phase CT.",
     "labels": {
         str(value): name

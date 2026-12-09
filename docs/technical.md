@@ -73,6 +73,36 @@ with its original affine and with 0.2 mm of x/z shear per slice. Saved masks
 matched byte for byte on the timed crop. Metal blending matched the host logits
 and labels bit for bit on that crop and added 380.3 MB of peak MLX memory.
 
+## Staged network evaluation
+
+The network evaluates each block at its two largest resolutions before building
+the next, and a full-resolution residual block evaluates its first convolution
+before building the second. The operations are unchanged. The `fast-fp16` tier
+keeps one graph per batch: its peak was already the lowest, and the barriers
+slowed it from 76 to 88 ms per batch.
+
+Measured on an Apple M5 Max with MLX 0.32.5 and the default `source-fp32`
+precision, with the HCC_063 contrast CT supplied to all three phase inputs. On
+the 270×160×63 kidney-region crop described above, peak MLX allocation fell
+from **4.34 to 2.81 GB** and the full runner call took 2.25 s before and 2.31 s
+after. On the whole 512×512×99 scan the peak fell from 5.94 to 4.12 GB. The
+written masks matched byte for byte on both inputs.
+
+For one batch of four windows from the whole scan, the logits matched bit for
+bit in every precision mode:
+
+| Precision | Peak MLX before → after (GB) | Batch time before → after (ms) |
+| :--- | ---: | ---: |
+| `source-fp32` | 4.056 → 2.526 | 243 → 243 |
+| `fast-fp32` | 3.594 → 2.516 | 172 → 174 |
+| `fast-fp16` | 2.082 → 2.082 | 76 → 79 |
+| `compensated-fp32` | 3.572 → 1.930 | 5977 → 6047 |
+| `compensated-fp48`, one window | 2.921 → 1.499 | 2821 → 2774 |
+
+Each batch time is the best of three calls in one process (one call for
+`compensated-fp48`), and each peak is the MLX allocator peak after a reset
+before the call.
+
 ## MLX buffer cache during inference
 
 The uncapped runner was sampled on the same HCC_063 crop with the single NIfTI

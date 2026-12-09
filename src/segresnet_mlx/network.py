@@ -26,6 +26,11 @@ from medmlx_core.small_channel_conv import small_channel_conv3d, small_channel_c
 
 from segresnet_mlx.topology import Precision, SegResNetSpec
 
+# Spatial edge from which each block is evaluated before the next is built.
+_BARRIER_EDGE = 48
+# Spatial edge from which a residual block evaluates its convolutions separately.
+_STAGED_EDGE = 96
+
 
 class SegResNet:
     """Raw-logit forward pass for MONAI's 3-D, group-normalized SegResNet.
@@ -119,7 +124,17 @@ class SegResNet:
         divisor = 2 ** len(self.spec.blocks_up)
         if any(int(size) % divisor for size in values.shape[2:]):
             raise ValueError(f"SegResNet spatial sizes must be divisible by {divisor}")
+        # Each block at the two largest resolutions is evaluated before the next is
+        # built: one lazy graph for the whole forward pass keeps every block's
+        # temporaries alive together. The operations are unchanged, so the logits
+        # are too. The FP16 tier keeps one graph: its peak is the lowest already,
+        # and the barriers slow it.
+        def evaluate(value: Array) -> None:
+            if not self._fast_fp16 and int(value.shape[2]) >= _BARRIER_EDGE:
+                self._mx.eval(value)
+
         hidden = self.conv(values, "convInit.conv", padding=1)
+        evaluate(hidden)
         skips: list[Array] = []
         num_up = len(self.spec.blocks_up)
         for stage, block_count in enumerate(self.spec.blocks_down):
@@ -127,6 +142,7 @@ class SegResNet:
                 hidden = self.conv(hidden, f"down_layers.{stage}.0.conv", padding=1, stride=2)
             for block in range(block_count):
                 hidden = self.residual(hidden, f"down_layers.{stage}.{block + 1}")
+                evaluate(hidden)
             if stage < num_up:
                 skips.append(hidden)
 
@@ -139,8 +155,10 @@ class SegResNet:
                 if self._fast_fp16 and hidden.dtype != self._mx.float16:
                     hidden = hidden.astype(self._mx.float16)
             hidden = self._add(hidden, skips.pop())
+            evaluate(hidden)
             for block in range(block_count):
                 hidden = self.residual(hidden, f"up_layers.{stage}.{block}")
+                evaluate(hidden)
 
         hidden = self._norm(hidden, "conv_final.0")
         hidden = self._relu(hidden)
@@ -274,6 +292,10 @@ class SegResNet:
         hidden = self._norm(values, f"{prefix}.norm1")
         hidden = self._relu(hidden)
         hidden = self.conv(hidden, f"{prefix}.conv1.conv", padding=1)
+        if not self._fast_fp16 and int(values.shape[2]) >= _STAGED_EDGE:
+            # A full-resolution block evaluates its first convolution before building
+            # the second, so their workspaces are not live together.
+            self._mx.eval(hidden)
         hidden = self._norm(hidden, f"{prefix}.norm2")
         hidden = self._relu(hidden)
         hidden = self.conv(hidden, f"{prefix}.conv2.conv", padding=1)

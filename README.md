@@ -26,7 +26,7 @@ Segment renal arteries, veins, ureters, tumors and parenchyma in multiphase CT w
 
 | Model | Weights download | Peak MLX memory | Measured on |
 | :--- | ---: | ---: | :--- |
-| `segresnet-renal-cect` | 76 MB | 4.0 GB | 478×277×161 three-phase CT |
+| `segresnet-renal-cect` | 76 MB | 2.8 GB | 270×160×63 three-phase CT crop |
 
 ## Install
 
