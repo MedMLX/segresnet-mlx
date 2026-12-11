@@ -370,6 +370,16 @@ class SegResNet:
                     out = out + self._mx.reshape(b_in, (1, c_out, 1, 1, 1))
                 return out
             if (
+                stride == 1
+                and not use_fp16
+                and small_channel_conv3d_eligible(
+                    values, weight, layout="ncdhw", padding=padding, stride=stride
+                )
+            ):
+                return small_channel_conv3d(
+                    values, weight, bias_array, layout="ncdhw", mx=self._mx
+                )
+            if (
                 self._use_nax
                 and padding == 1
                 and kernel == (3, 3, 3)
@@ -397,16 +407,6 @@ class SegResNet:
                     layout="ncdhw",
                     stride=stride,
                     mx=self._mx,
-                )
-            if (
-                stride == 1
-                and not use_fp16
-                and small_channel_conv3d_eligible(
-                    values, weight, layout="ncdhw", padding=padding, stride=stride
-                )
-            ):
-                return small_channel_conv3d(
-                    values, weight, bias_array, layout="ncdhw", mx=self._mx
                 )
             x_in = self._as_fp16(values) if use_fp16 else values
             w_in = self._weight(weight_key, fp16=use_fp16)
