@@ -94,9 +94,11 @@ def test_volume_telemetry_counts_completed_windows(
         "renal_decoder_network",
     ],
 )
-@pytest.mark.parametrize("accumulation", ["numpy", "mlx"])
+@pytest.mark.parametrize(
+    ("accumulation", "device_input"), [("numpy", False), ("mlx", False), ("mlx", True)]
+)
 def test_predictor_matches_upstream(
-    name: str, mx: MlxRuntime, accumulation: Literal["numpy", "mlx"],
+    name: str, mx: MlxRuntime, accumulation: Literal["numpy", "mlx"], device_input: bool,
 ) -> None:
     """Compare sliding-window logits and batch shapes with recorded MONAI cases."""
     arrays, metadata = load_fixture(FIXTURES / f"predictor_{name}.npz")
@@ -138,7 +140,8 @@ def test_predictor_matches_upstream(
         batches.append(list(values.shape))
         return network(values)
 
-    result = predict_logits(arrays["input"], configuration, network=measured,
+    values = mx.array(arrays["input"]) if device_input else arrays["input"]
+    result = predict_logits(values, configuration, network=measured,
                             accumulation=accumulation)
     assert result.dtype == np.float32
     assert result.shape == arrays["output"].shape

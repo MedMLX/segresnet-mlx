@@ -15,6 +15,7 @@ from segresnet_mlx._records import RunResult, Runtime
 if TYPE_CHECKING:
     from medmlx_core.volume_workspace import VolumeWorkspace
 
+    from segresnet_mlx._types import Array
     from segresnet_mlx.network import SegResNet
 
 import numpy as np
@@ -216,7 +217,21 @@ def run(
     loaded = time.perf_counter()
     image, inverse = preprocess_renal(volumes)
     del volumes
+    network_shape = list(image.shape[2:])
     prepared = time.perf_counter()
+    # Transfer ownership before inference. Retaining both copies of a three-phase
+    # volume through all windows can cost more than a GiB on the resampled grid.
+    inputs: Float32Array | Array
+    if network.precision == "compensated-fp48":
+        inputs = image
+    else:
+        from segresnet_mlx._runtime import import_mlx
+
+        try:
+            inputs = import_mlx().array(np.ascontiguousarray(image))
+        except (RuntimeError, ValueError) as error:
+            raise ModelExecutionError(f"SegResNet MLX inference failed: {error}") from error
+    del image
     if streaming:
         from medmlx_core.volume_workspace import VolumeWorkspace
 
@@ -225,10 +240,11 @@ def run(
         context = nullcontext(None)
     with context as workspace:
         logits, runtime = (
-            predict(network, image, config)
+            predict(network, inputs, config)
             if workspace is None
-            else predict(network, image, config, workspace=workspace)
+            else predict(network, inputs, config, workspace=workspace)
         )
+        del inputs
         predicted = time.perf_counter()
         mask = (
             postprocess_renal(logits[0], inverse)
@@ -257,7 +273,7 @@ def run(
             "labels": {str(value): name for value, name in config.labels.items()},
             "labels_present": present,
             "input_shape": list(reference_shape),
-            "network_input_shape": list(image.shape[2:]),
+            "network_input_shape": network_shape,
             "output_dtype": np.dtype(config.output_dtype).name,
             "sliding_window": {
                 "roi_size": list(config.roi_size),
@@ -433,7 +449,7 @@ def load_volume(path: Path, role: str) -> Volume:
 
 def predict(
     network: SegResNet,
-    image: Float32Array,
+    image: Float32Array | Array,
     config: Bundle,
     *,
     workspace: VolumeWorkspace | None = None,
@@ -452,14 +468,15 @@ def predict(
         config.roi_size, config.sw_batch_size, config.overlap, config.mode, config.padding_mode
     )
     try:
-        host = np.ascontiguousarray(image, dtype=np.float32)
-        logits = (
-            predict_wide_logits(network, host, window, mx=mx, workspace=workspace)
-            if network.precision == "compensated-fp48"
-            else BundlePredictor(network, mx=mx).predict_logits(
-                host, window, workspace=workspace, accumulation="mlx"
+        if network.precision == "compensated-fp48":
+            host = np.ascontiguousarray(image, dtype=np.float32)
+            logits = predict_wide_logits(network, host, window, mx=mx, workspace=workspace)
+        else:
+            if isinstance(image, np.ndarray):
+                image = np.ascontiguousarray(image, dtype=np.float32)
+            logits = BundlePredictor(network, mx=mx).predict_logits(
+                image, window, workspace=workspace, accumulation="mlx"
             )
-        )
     except (RuntimeError, ValueError) as error:
         raise ModelExecutionError(f"SegResNet MLX inference failed: {error}") from error
     return logits, {"device": str(mx.default_device()), "peak_bytes": mx.get_peak_memory()}

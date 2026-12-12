@@ -268,7 +268,7 @@ class BundlePredictor:
             if accumulation == "mlx" and self.telemetry is None:
                 try:
                     return sliding_window_inference(
-                        host,
+                        values,
                         configuration.roi_size,
                         configuration.sw_batch_size,
                         self.network,
