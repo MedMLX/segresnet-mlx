@@ -13,10 +13,10 @@ if TYPE_CHECKING:
 
 import numpy as np
 import pytest
-from medmlx_core.ops import conv_transpose3d_ncdhw
+from medmlx_core.ops import conv3d_ncdhw, conv_transpose3d_ncdhw
 from reference_data import mlx_weights, network_fixture
 
-from segresnet_mlx import SegResNet, forward_patch
+from segresnet_mlx import SegResNet, SegResNetSpec, forward_patch
 
 pytestmark = pytest.mark.mlx
 
@@ -87,6 +87,35 @@ def test_shared_deconvolution_matches_upstream_reference(mx: MlxRuntime) -> None
     )
     mx.eval(output)
     _assert_float32_reference(as_numpy(output), arrays["deconv_output"])
+
+
+@pytest.mark.parametrize(("channels", "width"), [(32, 32), (64, 48), (128, 24)])
+@pytest.mark.parametrize("precision", ["fast-fp32", "fast-fp16"])
+def test_fast_residual_convolution_matches_native(
+    mx: MlxRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+    channels: int,
+    width: int,
+    precision: Literal["fast-fp32", "fast-fp16"],
+) -> None:
+    """Cover both strip widths, strided inputs and batch boundaries without NAX."""
+    monkeypatch.setenv("MEDMLX_NAX_CONV", "0")
+    rng = np.random.default_rng(771)
+    x = mx.array(rng.standard_normal((2, 5, 7, width, channels), dtype=np.float32))
+    weight = mx.array(rng.standard_normal((channels, channels, 3, 3, 3), dtype=np.float32))
+    dtype = mx.float16 if precision == "fast-fp16" else mx.float32
+    values = mx.transpose(x.astype(dtype), (0, 4, 1, 2, 3))
+    network = SegResNet(
+        SegResNetSpec(channels, channels, channels),
+        {"block.weight": weight},
+        mx=mx,
+        precision=precision,
+    )
+    actual = network.conv(values, "block", padding=1)
+    expected = conv3d_ncdhw(values, weight.astype(dtype), None, padding=1, mx=mx)
+    assert actual.dtype == expected.dtype == dtype
+    bits = np.uint16 if precision == "fast-fp16" else np.uint32
+    np.testing.assert_array_equal(np.asarray(actual).view(bits), np.asarray(expected).view(bits))
 
 
 @pytest.mark.parametrize("fixture_name", ["segresnet_nontrainable", "segresnet_deconv"])

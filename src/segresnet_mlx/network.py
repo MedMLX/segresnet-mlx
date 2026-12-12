@@ -24,6 +24,7 @@ from medmlx_core.ops import conv3d_ncdhw, conv_transpose3d_ncdhw, upsample_trili
 from medmlx_core.precision import Float32Operators
 from medmlx_core.small_channel_conv import small_channel_conv3d, small_channel_conv3d_eligible
 
+from segresnet_mlx._direct_conv import direct_conv, direct_conv_eligible
 from segresnet_mlx.topology import Precision, SegResNetSpec
 
 # Spatial edge from which each block is evaluated before the next is built.
@@ -411,6 +412,12 @@ class SegResNet:
             x_in = self._as_fp16(values) if use_fp16 else values
             w_in = self._weight(weight_key, fp16=use_fp16)
             b_in = self._weight(bias_key, fp16=use_fp16) if bias_array is not None else None
+            if (
+                padding == stride == 1
+                and b_in is None
+                and direct_conv_eligible(x_in, w_in, self._mx)
+            ):
+                return direct_conv(x_in, w_in, self._mx)
             return conv3d_ncdhw(x_in, w_in, b_in, padding=padding, stride=stride, mx=self._mx)
         x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
         return self._operators.conv(
