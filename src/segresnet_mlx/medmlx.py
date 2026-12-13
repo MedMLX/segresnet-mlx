@@ -62,8 +62,9 @@ class Bundle:
 
 # The renal bundle uses the MONAI SegResNet defaults for blocks_down (1, 2, 2, 4),
 # blocks_up (1, 1, 1), group norm with 8 groups and eps 1e-5, with deconv upsampling.
+RENAL = "renalStructures_CECT_segmentation"
 BUNDLES: dict[str, Bundle] = {
-    "renalStructures_CECT_segmentation": Bundle(
+    RENAL: Bundle(
         spec=SegResNetSpec(3, 6, 32, upsample_mode="deconv"),
         roi_size=(96, 96, 96),
         sw_batch_size=4,
@@ -85,13 +86,22 @@ RENAL_CECT_MODEL = {
     "id": "segresnet-renal-cect",
     "label": "SegResNet renal CECT",
     "task": "segmentation",
+    "input_requirements": [{
+        "images": {
+            f"image_paths.{phase}": {
+                "modality": "CT", "contrast": "enhanced", "phase": phase, "units": "HU",
+            }
+            for phase in BUNDLES[RENAL].channels
+        },
+        "same_grid": True,
+    }],
     "run": "segresnet_mlx.medmlx:run",
     # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
     "peak_memory_gb": 2.8,
     "summary": "Renal structures from arterial, venous and excretory phase CT.",
     "labels": {
         str(value): name
-        for value, name in BUNDLES["renalStructures_CECT_segmentation"].labels.items()
+        for value, name in BUNDLES[RENAL].labels.items()
     },
     "example_arguments": {
         "image_paths": {
@@ -103,7 +113,6 @@ RENAL_CECT_MODEL = {
     },
 }
 
-RENAL = "renalStructures_CECT_segmentation"
 MODEL_ID = "segresnet-renal-cect"
 WEIGHTS_NAME = "segresnet-renal-cect.safetensors"
 OUTPUT_NAME = "mask.nii.gz"
