@@ -6,7 +6,7 @@
 and an ROI-depth FP32 score/count slab on Metal and exports completed planes
 only. The default `accumulation="numpy"` blends on the host as before. The MLX
 route needs `sliding_window_inference(accumulation="mlx")` from `medmlx-core`
-0.3.1 or later; the package requires 0.3.2.
+0.3.1 or later; the package requires `>=0.3.5,<0.4`.
 
 Comparison on real CT (HCC-TACE-Seg HCC_063 contrast CT, two 3-channel 96^3 crops
 with liver voxels retained, the recorded decoder-network fixture weights,
@@ -145,13 +145,6 @@ They supplied one scan to all three phase inputs, using the 270×160×63 crop an
 the complete 512×512×99 HCC_063 contrast CT. At 0.8 mm, the full scan resampled
 to 550×550×307 and used 256 windows with the same settings as the crop.
 
-The 240×240×155 `BRATS_001` case used four Medical Segmentation Decathlon brain
-MRI sequences (T1gd, T1w, T2w and FLAIR). BraTS was removed in `segresnet-mlx`
-0.4.0, so those runs used the last release that registered `segresnet-brats`
-(0.3.6), its locked `medmlx-core` 0.2.6, and cached checkpoint revision `dd339bb`.
-It used one 240×240×160 window, batch size 1 and the default `source-fp32`
-precision under MLX 0.32.4.
-
 Perfkit 0.3.0.dev0 used six balanced rounds per input with one uncounted
 warm-up process per variant. The six variants differed only in the cache limit
 set for inference through `mx.set_cache_limit`. Each fresh process imported the
@@ -177,16 +170,10 @@ are decimal MB.
 | HCC_063 full CT | 512 MiB | 52.430 | 31.856 | 4056.0 | 11251.2 | +12.7% to +14.3% |
 | HCC_063 full CT | 1 GiB | 51.035 | 30.460 | 4056.0 | 11830.7 | +9.9% to +11.0% |
 | HCC_063 full CT | 2 GiB | 49.230 | 28.624 | 4056.0 | 12829.2 | +5.9% to +7.0% |
-| BRATS_001 | Uncapped | 1.465 | 0.636 | 5084.9 | 12242.9 | — |
-| BRATS_001 | 0 | 1.650 | 0.825 | 5084.9 | 4171.8 | +11.5% to +13.0% |
-| BRATS_001 | 256 MiB | 1.620 | 0.790 | 5084.9 | 4891.4 | +10.1% to +11.6% |
-| BRATS_001 | 512 MiB | 1.610 | 0.780 | 5084.9 | 4891.1 | +9.5% to +10.3% |
-| BRATS_001 | 1 GiB | 1.570 | 0.739 | 5084.9 | 6087.9 | +6.8% to +8.2% |
-| BRATS_001 | 2 GiB | 1.555 | 0.727 | 5084.9 | 7084.6 | +5.4% to +6.2% |
 
 All 36 counted masks per input matched byte for byte. The 2 GiB limit was the
-fastest capped variant on all three inputs and lowered process footprint by
-21.5% on the crop, 12.6% on the full CT and 42.1% on the MRI. Even at that limit,
+fastest capped variant on both inputs and lowered process footprint by
+21.5% on the crop and 12.6% on the full CT. Even at that limit,
 each full-run wall-time interval was entirely above the allowed +3%. SegResNet
 retains MLX's default cache limit.
 

@@ -2,21 +2,21 @@
 
 # SegResNet
 
-Renal arteries, veins, ureters, tumors and parenchyma on three-phase CT.
+Segment kidney tissue, tumors, arteries, veins and ureters in three-phase CT scans.
 
-[![PyPI](https://img.shields.io/pypi/v/segresnet-mlx?color=555555)](https://pypi.org/project/segresnet-mlx/)
-[![Python](https://img.shields.io/pypi/pyversions/segresnet-mlx?color=555555)](https://pypi.org/project/segresnet-mlx/)
+[![PyPI](https://img.shields.io/pypi/v/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
+[![Python](https://img.shields.io/pypi/pyversions/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
 [![Downloads](https://raw.githubusercontent.com/MedMLX/.github/badges/segresnet-mlx.svg)](https://github.com/MedMLX/.github/blob/badges/README.md)
-[![License](https://img.shields.io/badge/License-Apache_2.0-555555)](https://github.com/MedMLX/segresnet-mlx/blob/v0.6.1/LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/MedMLX/segresnet-mlx/blob/v0.6.1/LICENSE)
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-MLX-black?logo=apple)](https://github.com/ml-explore/mlx)
-[![Hugging Face](https://img.shields.io/badge/Hugging_Face-weights-555555)](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx)
-[![MedMLX](https://img.shields.io/badge/MedMLX-runtime-A51C30)](https://github.com/MedMLX/medmlx)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97_Hugging_Face-weights-yellow)](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx)
+[![MedMLX](https://img.shields.io/badge/MedMLX-A51C30)](https://github.com/MedMLX/medmlx)
 
-[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
-
-<img src="https://raw.githubusercontent.com/MedMLX/segresnet-mlx/main/docs/example.png" alt="Venous-phase CT of a left kidney with a renal tumor, the predicted renal labels on that slice, and a 3D view of the predicted kidney, tumor, vessels and collecting system" width="100%">
+<a href="https://medmlx.org/models/segresnet-mlx/"><img src="https://raw.githubusercontent.com/MedMLX/segresnet-mlx/main/docs/example.png" alt="Venous-phase CT of a left kidney with a renal tumor, the predicted renal labels on that slice, and a 3D view of the predicted kidney, tumor, vessels and collecting system" width="100%"></a>
 
 <sub>Three-phase CT from <a href="https://doi.org/10.7937/k9/tcia.2018.oblamn27">CPTAC-CCRCC</a> case C3N-00380 (The Cancer Imaging Archive, CC BY 4.0), segmented on a crop around each kidney. The 3D view smooths surfaces and hides fragments under 0.5 mL and labels more than 20 mm from the kidney.</sub>
+
+[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
 
 </div>
 
@@ -64,15 +64,10 @@ weights, pass `weights_path` as a folder containing `segresnet-renal-cect.safete
 | `output_dir` | Directory for `mask.nii.gz`; created if missing |
 | `weights_path` | Optional folder containing `segresnet-renal-cect.safetensors` |
 | `overwrite` | `False` by default; an existing mask is replaced only when `True` |
-| `precision` | `source-fp32` (default), `compensated-fp32` or `compensated-fp48` |
+| `precision` | `source-fp32` (default), `fast-fp32`, `fast-fp16`, `compensated-fp32` or `compensated-fp48` |
 | `streaming` | `False` by default; `True` keeps blending intermediates and logits in temporary mapped files |
 | `scratch_dir` | Parent directory for the streaming files; defaults to the system temporary directory |
 
-- **Field of view:** the model was trained on CT cropped to the kidney region. Crop
-  around each kidney with a margin of about 15 mm; on a wider field of view it can
-  label vertebral bodies or liver as neoplasm.
-- **Input:** finite 3D volumes on one voxel grid. Meter and micron headers are converted
-  to millimeters, and an unspecified unit is taken as millimeters.
 - **Mask:** float32 on the input grid as the reader interprets its header, with labels
   1 artery, 2 vein, 3 ureter, 4 neoplasm and 5 parenchyma. Where classes overlap, the
   lower label wins.
@@ -80,6 +75,8 @@ weights, pass `weights_path` as a folder containing `segresnet-renal-cect.safete
 | `precision` | Arithmetic |
 | :--- | :--- |
 | `source-fp32` (default) | The default float32 precision |
+| `fast-fp32` | Float32 with M5 NAX convolution and native GroupNorm where eligible; float32 layer boundaries |
+| `fast-fp16` | 3×3×3 convolutions run in float16; normalization and logits stay float32 |
 | `compensated-fp32` | Convolution and GroupNorm accumulate in paired Metal floats, with float32 layer outputs |
 | `compensated-fp48` | The pairs carry through the hidden layers and stitching runs in float64 on the host |
 
@@ -89,6 +86,14 @@ weights, pass `weights_path` as a folder containing `segresnet-renal-cect.safete
   raise `AssetNotReadyError`; inference failures raise `ModelExecutionError`.
 - **Streaming:** temporary files are removed on success and failure. The final label
   volume stays in memory.
+
+### Limits
+
+- **Field of view:** the model was trained on CT cropped to the kidney region. Crop
+  around each kidney with a margin of about 15 mm; on a wider field of view it can
+  label vertebral bodies or liver as neoplasm.
+- **Input:** finite 3D volumes on one voxel grid. Meter and micron headers are converted
+  to millimeters, and an unspecified unit is taken as millimeters.
 
 ### Python API
 

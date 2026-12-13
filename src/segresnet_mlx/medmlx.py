@@ -87,11 +87,19 @@ RENAL_CECT_MODEL = {
     "task": "segmentation",
     "run": "segresnet_mlx.medmlx:run",
     # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
-    "peak_memory_gb": 2.9,
+    "peak_memory_gb": 2.8,
     "summary": "Renal structures from arterial, venous and excretory phase CT.",
     "labels": {
         str(value): name
         for value, name in BUNDLES["renalStructures_CECT_segmentation"].labels.items()
+    },
+    "example_arguments": {
+        "image_paths": {
+            "arterial": "arterial.nii.gz",
+            "venous": "venous.nii.gz",
+            "excretory": "excretory.nii.gz",
+        },
+        "output_dir": "segresnet_out",
     },
 }
 
@@ -333,8 +341,8 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
 
     Each phase is reoriented to LPS and resampled to 0.8 mm. A later phase reuses
     the first phase's output shape when its oriented grid matches (as ``Spacingd``
-    does across keys). The phases are concatenated as channels, then intensities
-    are clipped and scaled from [-1000, 1000] HU to [0, 1]. Returns the
+    does across keys). Each phase is scaled from [-1000, 1000] HU to [0, 1]
+    and clipped before the channels are concatenated. Returns the
     ``(1, 3, *spatial)`` float32 network input, with spatial axes in (L, P, S)
     order, and the arterial key's inverse record.
     """
@@ -365,10 +373,12 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
         if record is None:
             resampling = transforms.Resampling(affine, oriented.shape[1:])
             record = SpatialInverse(axis_codes(volume.affine), resampling, resampled_affine)
-        channels.append(resampled)
+        # Scaling is pointwise. Release each unscaled grid before resampling
+        # the next phase instead of building a second three-channel volume.
+        channels.append(scale_intensity_range(resampled, -1000, 1000, 0.0, 1.0))
+        del resampled, oriented
     assert record is not None
-    image = scale_intensity_range(transforms.concatenate(channels), -1000, 1000, 0.0, 1.0)
-    return image[None], record
+    return transforms.concatenate(channels)[None], record
 
 
 def _check_renal_logits(logits: Float32Array, caller: str) -> None:
