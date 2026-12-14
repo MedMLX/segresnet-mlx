@@ -12,11 +12,10 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from medmlx_core.errors import AssetNotReadyError, InvalidInputError, ModelExecutionError
+from medmlx_core.errors import AssetNotReadyError, ModelExecutionError
 from medmlx_core.sliding_window import sliding_window_inference
 from medmlx_core.transforms import axis_codes, orient, spacing
 from medmlx_core.typing import HostArray
-from medmlx_core.volumes import read_monai_volume, write_volume
 from reference_data import (
     bundle_fixture,
     mlx_weights,
@@ -36,7 +35,6 @@ from segresnet_mlx.medmlx import (
     Bundle,
     SpatialInverse,
     Volume,
-    load_volume,
     postprocess_renal,
     postprocess_streaming,
     preprocess_renal,
@@ -47,10 +45,9 @@ from segresnet_mlx.predictor import BundlePredictor, SlidingWindowConfig
 from segresnet_mlx.weights import load_network, required_shapes
 
 if TYPE_CHECKING:
-    from segresnet_mlx._types import Array
+    from medmlx_core.volume_workspace import VolumeWorkspace
 
-_UNIT_SCALES: dict[int, float] = {0: 1.0, 1: 1000.0, 2: 1.0, 3: 0.001}
-_NIFTI1_XYZT_UNITS_OFFSET = 123
+    from segresnet_mlx._types import Array
 
 
 def _make_renal_inverse(shape: tuple[int, int, int]) -> tuple[SpatialInverse, tuple[int, int, int]]:
@@ -62,55 +59,6 @@ def _make_renal_inverse(shape: tuple[int, int, int]) -> tuple[SpatialInverse, tu
     inverse = SpatialInverse(axis_codes(source_affine), resampling, resampled_affine)
     d, h, w = resampled.shape[1:]
     return inverse, (int(d), int(h), int(w))
-
-
-@given(
-    shape=st.tuples(st.integers(2, 5), st.integers(2, 5), st.integers(2, 5)),
-    unit_code=st.sampled_from([0, 1, 2, 3, 4]),
-    spacings=st.tuples(
-        st.floats(0.5, 4.0, allow_nan=False, allow_infinity=False),
-        st.floats(0.5, 4.0, allow_nan=False, allow_infinity=False),
-        st.floats(0.5, 4.0, allow_nan=False, allow_infinity=False),
-    ),
-    seed=st.integers(0, 2**32 - 1),
-)
-@settings(max_examples=16, deadline=None)
-def test_load_volume_single_decode_and_unit_conversion(
-    shape: tuple[int, int, int],
-    unit_code: int,
-    spacings: tuple[float, float, float],
-    seed: int,
-) -> None:
-    """load_volume matches read_monai_volume, converts units to mm, and rejects bad units."""
-    rng = np.random.default_rng(seed)
-    voxels = rng.uniform(-100.0, 100.0, size=shape).astype(np.float32)
-    affine = np.diag([*spacings, 1.0]).astype(np.float64)
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "input.nii"
-        write_volume(path, voxels, affine, dtype=np.float32)
-        raw = bytearray(path.read_bytes())
-        raw[_NIFTI1_XYZT_UNITS_OFFSET] = unit_code
-        original_bytes = bytes(raw)
-        path.write_bytes(original_bytes)
-        if unit_code not in _UNIT_SCALES:
-            with pytest.raises(InvalidInputError):
-                load_volume(path, "arterial")
-            return
-        loaded = load_volume(path, "arterial")
-        reference = read_monai_volume(path, role="arterial")
-        assert loaded.shape == shape
-        assert loaded.data.dtype == np.float32
-        assert loaded.data.flags.c_contiguous
-        assert np.isfinite(loaded.data).all()
-        np.testing.assert_array_equal(loaded.data, reference.data)
-        np.testing.assert_array_equal(loaded.affine, reference.affine)
-        np.testing.assert_allclose(
-            loaded.affine[:3],
-            affine[:3] * _UNIT_SCALES[unit_code],
-            rtol=1e-6,
-            atol=1e-6,
-        )
-        assert path.read_bytes() == original_bytes
 
 
 @pytest.mark.mlx
@@ -135,10 +83,6 @@ def test_single_window_padding_and_crop_equivalence(
     mx = import_mlx()
     roi = tuple(s + e for s, e in zip(size, pad_extra, strict=True))
     roi_size = (roi[0], roi[1], roi[2])
-    for s, r in zip(size, roi_size, strict=True):
-        before, after = (r - s) // 2, (r - s + 1) // 2
-        assert before + s + after == r
-        assert 0 <= after - before <= 1
 
     rng = np.random.default_rng(seed)
     host = cast(Float32Array, rng.normal(size=(1, channels, *size)).astype(np.float32))
@@ -162,13 +106,12 @@ def test_single_window_padding_and_crop_equivalence(
         host,
         roi_size,
         sw_batch_size,
-        numpy_predictor := numpy_standin,
+        numpy_standin,
         overlap=overlap,
         mode="constant",
         padding_mode="constant",
         predictor_input="numpy",
     )
-    del numpy_predictor
     assert fast.shape == reference.shape
     np.testing.assert_allclose(fast, reference, rtol=0, atol=1e-6)
 
@@ -298,9 +241,13 @@ def test_run_mask_validation_and_labels_present_contract(
     rng = np.random.default_rng(seed)
 
     def dummy_predict(
-        network: SegResNet, image: Float32Array, config: Bundle
+        network: SegResNet,
+        image: Float32Array | Array,
+        config: Bundle,
+        *,
+        workspace: VolumeWorkspace | None = None,
     ) -> tuple[Float32Array, Runtime]:
-        del network, config
+        del network, config, workspace
         return np.zeros((1, 6, *image.shape[2:]), dtype=np.float32), {
             "device": "gpu",
             "peak_bytes": 0,

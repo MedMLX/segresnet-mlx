@@ -257,11 +257,7 @@ def run(
     else:
         context = nullcontext(None)
     with context as workspace:
-        logits, runtime = (
-            predict(network, inputs, config)
-            if workspace is None
-            else predict(network, inputs, config, workspace=workspace)
-        )
+        logits, runtime = predict(network, inputs, config, workspace=workspace)
         del inputs
         predicted = time.perf_counter()
         mask = (

@@ -16,6 +16,9 @@ from segresnet_mlx._arrays import Float32Array, NumericArray
 from segresnet_mlx._records import RunResult, Runtime
 
 if TYPE_CHECKING:
+    from medmlx_core.volume_workspace import VolumeWorkspace
+
+    from segresnet_mlx._types import Array
     from segresnet_mlx.network import SegResNet
 
 import medmlx_core.weights as core_weights
@@ -136,10 +139,14 @@ def test_runner_matches_the_original_upstream_pipeline(
     predict = medmlx.predict
 
     def measured(
-        network: SegResNet, image: Float32Array, config: medmlx.Bundle
+        network: SegResNet,
+        image: Float32Array | Array,
+        config: medmlx.Bundle,
+        *,
+        workspace: VolumeWorkspace | None = None,
     ) -> tuple[Float32Array, Runtime]:
         """Check raw logits against the recording before returning the runtime record."""
-        output, runtime = predict(network, image, config)
+        output, runtime = predict(network, image, config, workspace=workspace)
         # Torch and MLX accumulate convolutions differently. Seeded raw logits allow 1e-6.
         np.testing.assert_allclose(
             output, cast(NumericArray, arrays[f"{case}::{suffix}_logits"]), rtol=0, atol=1e-6
