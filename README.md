@@ -4,13 +4,13 @@
 
 Renal arteries, veins, ureters, tumors and parenchyma on three-phase CT.
 
-[![PyPI](https://img.shields.io/pypi/v/segresnet-mlx?color=555555)](https://pypi.org/project/segresnet-mlx/)
-[![Python](https://img.shields.io/pypi/pyversions/segresnet-mlx?color=555555)](https://pypi.org/project/segresnet-mlx/)
+[![PyPI](https://img.shields.io/pypi/v/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
+[![Python](https://img.shields.io/pypi/pyversions/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
 [![Downloads](https://raw.githubusercontent.com/MedMLX/.github/badges/segresnet-mlx.svg)](https://github.com/MedMLX/.github/blob/badges/README.md)
-[![License](https://img.shields.io/badge/License-Apache_2.0-555555)](https://github.com/MedMLX/segresnet-mlx/blob/v0.6.1/LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/MedMLX/segresnet-mlx/blob/v0.6.1/LICENSE)
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-MLX-black?logo=apple)](https://github.com/ml-explore/mlx)
-[![Hugging Face](https://img.shields.io/badge/Hugging_Face-weights-555555)](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx)
-[![MedMLX](https://img.shields.io/badge/MedMLX-runtime-A51C30)](https://github.com/MedMLX/medmlx)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97_Hugging_Face-weights-yellow)](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx)
+[![MedMLX](https://img.shields.io/badge/MedMLX-A51C30)](https://github.com/MedMLX/medmlx)
 
 [Model guide](https://medmlx.org/models/segresnet-mlx/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
 
