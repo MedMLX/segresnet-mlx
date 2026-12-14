@@ -161,8 +161,7 @@ class SegResNet:
                 hidden = self.residual(hidden, f"up_layers.{stage}.{block}")
                 evaluate(hidden)
 
-        hidden = self._norm(hidden, "conv_final.0")
-        hidden = self._relu(hidden)
+        hidden = self._norm_relu(hidden, "conv_final.0")
         if hidden.dtype != self._mx.float32:
             hidden = hidden.astype(self._mx.float32)
         return self.conv(hidden, "conv_final.2.conv", padding=0, bias=True, fp16=False)
@@ -290,15 +289,13 @@ class SegResNet:
                     activation="relu",
                     residual=values_contig,
                 )
-        hidden = self._norm(values, f"{prefix}.norm1")
-        hidden = self._relu(hidden)
+        hidden = self._norm_relu(values, f"{prefix}.norm1")
         hidden = self.conv(hidden, f"{prefix}.conv1.conv", padding=1)
         if not self._fast_fp16 and int(values.shape[2]) >= _STAGED_EDGE:
             # A full-resolution block evaluates its first convolution before building
             # the second, so their workspaces are not live together.
             self._mx.eval(hidden)
-        hidden = self._norm(hidden, f"{prefix}.norm2")
-        hidden = self._relu(hidden)
+        hidden = self._norm_relu(hidden, f"{prefix}.norm2")
         hidden = self.conv(hidden, f"{prefix}.conv2.conv", padding=1)
         return self._add(hidden, values)
 
@@ -320,12 +317,12 @@ class SegResNet:
             else values + other
         )
 
-    def _norm(self, values: Array, prefix: str) -> Array:
+    def _norm_relu(self, values: Array, prefix: str) -> Array:
         """Apply group normalization using the weights at the given prefix."""
         weight = self._weights[f"{prefix}.weight"]
         bias = self._weights[f"{prefix}.bias"]
         if self._is_fast and native_group_norm_eligible(values, self.spec.num_groups):
-            return native_group_norm(
+            normalized = native_group_norm(
                 values,
                 weight,
                 bias,
@@ -334,8 +331,11 @@ class SegResNet:
                 silu=False,
                 mx=self._mx,
             )
+            return self._relu(normalized)
         x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
-        return self._operators.norm(x_in, weight, bias)
+        if isinstance(self._operators, Float32Operators):
+            return self._operators.norm(x_in, weight, bias, relu=True)
+        return self._relu(self._operators.norm(x_in, weight, bias))
 
     def conv(
         self,

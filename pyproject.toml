@@ -38,7 +38,7 @@ authors = [
   { name = "Alfredo Sandoval Jr." },
 ]
 dependencies = [
-  "medmlx-core[nifti]>=0.3.5,<0.4",
+  "medmlx-core[nifti]>=0.3.7,<0.4",
   "mlx==0.32.5; platform_system == 'Darwin' and platform_machine == 'arm64'",
   "numpy>=2.0,<3",
 ]
@@ -64,6 +64,9 @@ dev = [
   "ruff>=0.13,<1",
   "torch>=2.6,<3",
 ]
+
+[tool.uv.sources]
+medmlx-core = { git = "https://github.com/MedMLX/medmlx.git", rev = "6e4fb5a563032284780dd5b8d91f5c5cef5c4904", subdirectory = "packages/core" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/segresnet_mlx"]

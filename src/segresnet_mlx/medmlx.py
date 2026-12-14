@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -446,7 +447,14 @@ def load_inputs(roles: list[tuple[str, str | Path | None]]) -> list[Volume]:
     This check does not align mismatched inputs; bundle preprocessing may still
     resample the admitted grid afterward.
     """
-    volumes = [load_volume(Path(str(path)).expanduser().resolve(), role) for role, path in roles]
+    # Decompress the three phases independently. Ordered results preserve
+    # the reference grid and which invalid phase is reported first.
+    def read_phase(item: tuple[str, str | Path | None]) -> Volume:
+        role, path = item
+        return load_volume(Path(str(path)).expanduser().resolve(), role)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        volumes = list(pool.map(read_phase, roles))
     reference = volumes[0]
     for (role, _), volume in zip(roles[1:], volumes[1:], strict=True):
         if volume.shape != reference.shape or not np.allclose(
