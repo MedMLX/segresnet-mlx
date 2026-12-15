@@ -26,14 +26,16 @@ Renal arteries, veins, ureters, tumors and parenchyma on three-phase CT.
 
 | Model | Weights download | Peak MLX memory | Measured on |
 | :--- | ---: | ---: | :--- |
-| `segresnet-renal-cect` | 76 MB | 2.8 GB | 270×160×63 three-phase CT crop |
+| `segresnet-renal-cect` | 76 MB | 2.8 GB measured, 2.9 GB declared to MedMLX | 270×160×63 three-phase CT crop |
 
 ## Install
+
+The PyPI release, `segresnet-mlx` 0.6.1, uses `medmlx-core` 0.3.6 and declares a 4.1 GB peak.
 
 ```bash
 uv venv --python 3.13
 source .venv/bin/activate
-uv pip install "segresnet-mlx>=0.6.1"
+uv pip install "segresnet-mlx==0.6.1" "medmlx-core>=0.3.6,<0.3.7"
 ```
 
 ## Run
@@ -118,7 +120,7 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
 Use the [MedMLX MCP server](https://github.com/MedMLX/medmlx/blob/main/docs/mcp.md) to run `segresnet-renal-cect` from an MCP client. Weights download on first use.
 
 ```sh
-uv tool install --python 3.13 "medmlx[segment,mcp]"
+uv tool install --python 3.13 --with "medmlx-core>=0.3.6,<0.3.7" "medmlx[segment,mcp]"
 MEDMLX="$(uv tool dir --bin --color never)/medmlx"
 mkdir -p "$HOME/medmlx-work"
 claude mcp add --scope user medmlx -- "$MEDMLX" serve --root "$HOME/medmlx-work"

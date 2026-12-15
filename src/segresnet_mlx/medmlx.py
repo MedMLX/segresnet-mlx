@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from segresnet_mlx.network import SegResNet
 
 import numpy as np
+from medmlx_core.declarations import ModelDeclaration
 from medmlx_core.errors import (
     InvalidInputError,
     ModelExecutionError,
@@ -80,12 +81,12 @@ BUNDLES: dict[str, Bundle] = {
     ),
 }
 
-RENAL_CECT_MODEL = {
+RENAL_CECT_MODEL: ModelDeclaration = {
     "id": "segresnet-renal-cect",
     "label": "SegResNet renal CECT",
     "task": "segmentation",
     "run": "segresnet_mlx.medmlx:run",
-    # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
+    # Memory declared for a 270x160x63 three-phase CT crop.
     "peak_memory_gb": 2.9,
     "summary": "Renal structures from arterial, venous and excretory phase CT.",
     "labels": {
