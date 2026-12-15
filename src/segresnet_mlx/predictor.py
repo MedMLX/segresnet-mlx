@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Literal, cast
 from medmlx_core.runtime import import_mlx
 
 from segresnet_mlx._records import BundleConfig, InfererConfig
-from segresnet_mlx._runtime import apply_cache_limit
 
 if TYPE_CHECKING:
     from medmlx_core.typing import MlxRuntime
@@ -95,7 +94,6 @@ class BundlePredictor:
         """Initialize the network runtime and reset peak memory tracking."""
         self.network = network
         self.mx = import_mlx() if mx is None else mx
-        apply_cache_limit(self.mx)
         self.mx.reset_peak_memory()
 
     def __call__(self, values: HostArray | Array) -> Array:

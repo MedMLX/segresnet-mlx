@@ -39,7 +39,6 @@ from medmlx_core.volumes import read_monai_volume, write_volume
 from medmlx_core.weights import weights_file, weights_revision
 
 from segresnet_mlx import transforms
-from segresnet_mlx._runtime import apply_cache_limit
 from segresnet_mlx.topology import Precision, SegResNetSpec
 
 
@@ -229,8 +228,6 @@ def run(
         streaming=streaming,
         scratch_dir=scratch_dir,
     )
-    if weights_path is None:
-        apply_cache_limit(import_mlx())
     weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
@@ -260,7 +257,6 @@ class SegResNetModel:
         """Admit and load the checkpoint, raising like :func:`run`."""
         _check_precision(precision)
         self._mx = import_mlx()
-        apply_cache_limit(self._mx)
         weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
         from segresnet_mlx.weights import load_network
 

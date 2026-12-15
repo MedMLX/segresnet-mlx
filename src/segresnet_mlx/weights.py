@@ -7,7 +7,6 @@ from pathlib import Path
 from medmlx_core.runtime import import_mlx
 from medmlx_core.weights import load_tensors
 
-from segresnet_mlx._runtime import apply_cache_limit
 from segresnet_mlx.medmlx import MODEL_ID
 from segresnet_mlx.network import SegResNet
 from segresnet_mlx.topology import Precision, SegResNetSpec
@@ -81,7 +80,6 @@ def load_network(
         shapes=required_shapes(spec),
     )
     mx = import_mlx()
-    apply_cache_limit(mx)
     return SegResNet(spec, weights, mx=mx, precision=precision)
 
 

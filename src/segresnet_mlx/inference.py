@@ -10,7 +10,6 @@ from medmlx_core.runtime import import_mlx
 from medmlx_core.typing import HostArray
 
 from segresnet_mlx._arrays import Float32Array
-from segresnet_mlx._runtime import apply_cache_limit
 from segresnet_mlx.network import SegResNet
 
 
@@ -28,7 +27,6 @@ def forward_patch(network: SegResNet, values: HostArray) -> Float32Array:
     if host.dtype != np.float32 or not np.isfinite(host).all():
         raise InvalidInputError("SegResNet input must be finite float32")
     mx = import_mlx()
-    apply_cache_limit(mx)
     result = network(mx.array(host))
     mx.eval(result)
     output = cast(Float32Array, np.array(result))

@@ -79,7 +79,7 @@ with load_model() as model:
 | `output_dir` | Directory for `mask.nii.gz`; created if missing |
 | `weights_path` | Optional folder containing `segresnet-renal-cect.safetensors` |
 | `overwrite` | `False` by default; an existing mask is replaced only when `True` |
-| `precision` | `source-fp32` (default), `compensated-fp32` or `compensated-fp48`. The [development version](https://github.com/MedMLX/segresnet-mlx/tree/dev) adds `fast-fp32` and `fast-fp16`. |
+| `precision` | `source-fp32` (default), `compensated-fp32` or `compensated-fp48`, `fast-fp32` or `fast-fp16` |
 | `streaming` | `False` by default; `True` keeps blending intermediates and logits in temporary mapped files |
 | `scratch_dir` | Parent directory for the streaming files; defaults to the system temporary directory |
 
