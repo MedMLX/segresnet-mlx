@@ -28,6 +28,6 @@ def no_decoder_reference() -> ModelFixture:
 @pytest.fixture
 def mx() -> MlxRuntime:
     """Import the MLX runtime used by Metal tests."""
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     return import_mlx()

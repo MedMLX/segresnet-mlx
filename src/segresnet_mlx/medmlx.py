@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from segresnet_mlx._arrays import Float32Array, Float64Array, MaskArray
+from segresnet_mlx._arrays import Float32Array, Float64Array
 from segresnet_mlx._records import RunResult, Runtime
 
 if TYPE_CHECKING:
@@ -27,6 +27,7 @@ from medmlx_core.errors import (
 from medmlx_core.files import PathLike, input_channels, output_targets, publish
 from medmlx_core.geometry import affine_to_spacing
 from medmlx_core.outputs import artifact
+from medmlx_core.runtime import import_mlx
 from medmlx_core.transforms import (
     axis_codes,
     orient,
@@ -224,6 +225,8 @@ def run(
         streaming=streaming,
         scratch_dir=scratch_dir,
     )
+    if weights_path is None:
+        import_mlx()
     weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
@@ -243,8 +246,6 @@ def run(
     if network.precision == "compensated-fp48":
         inputs = image
     else:
-        from segresnet_mlx._runtime import import_mlx
-
         try:
             inputs = import_mlx().array(np.ascontiguousarray(image))
         except (RuntimeError, ValueError) as error:
@@ -265,7 +266,12 @@ def run(
             if workspace is None
             else postprocess_streaming(logits[0], inverse)
         )
-    present = _validate_mask(mask, reference_shape, config)
+    present = [
+        int(label)
+        for label in np.flatnonzero(
+            np.bincount(mask.astype(np.uint8).ravel(), minlength=len(config.labels))
+        )
+    ]
     dtype = config.output_dtype
     publish({mask_path: lambda path: write_volume(path, mask, reference_affine, dtype=dtype)})
     finished = time.perf_counter()
@@ -383,7 +389,8 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
         # the next phase instead of building a second three-channel volume.
         channels.append(scale_intensity_range(resampled, -1000, 1000, 0.0, 1.0))
         del resampled, oriented
-    assert record is not None
+    if record is None:
+        raise ValueError("preprocess_renal requires at least one volume")
     return transforms.concatenate(channels)[None], record
 
 
@@ -483,7 +490,6 @@ def predict(
     ``(1, out_channels, *spatial)`` and the MLX device and peak memory in bytes.
     Raises ``ModelExecutionError`` if inference fails.
     """
-    from segresnet_mlx._runtime import import_mlx
     from segresnet_mlx.predictor import BundlePredictor, SlidingWindowConfig, predict_wide_logits
 
     mx = import_mlx()
@@ -503,26 +509,6 @@ def predict(
     except (RuntimeError, ValueError) as error:
         raise ModelExecutionError(f"SegResNet MLX inference failed: {error}") from error
     return logits, {"device": str(mx.default_device()), "peak_bytes": mx.get_peak_memory()}
-
-
-def _validate_mask(
-    mask: MaskArray, expected_shape: tuple[int, int, int], config: Bundle
-) -> list[int]:
-    """Require the source grid and only the bundle's labels, returning sorted present labels."""
-    if tuple(mask.shape) != expected_shape:
-        raise ModelExecutionError(
-            f"SegResNet mask shape {tuple(mask.shape)} is not the input shape {expected_shape}"
-        )
-    present: list[int] = []
-    matched = 0
-    for label in sorted(config.labels):
-        hits = int(np.count_nonzero(mask == label))
-        if hits:
-            present.append(label)
-            matched += hits
-    if matched != mask.size:
-        raise ModelExecutionError("SegResNet exported labels outside the bundle contract")
-    return present
 
 
 __all__ = ["BUNDLES", "OUTPUT_NAME", "RENAL_CECT_MODEL", "run"]

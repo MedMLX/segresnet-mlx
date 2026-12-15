@@ -57,16 +57,12 @@ MedMLX = "https://github.com/MedMLX/medmlx"
 [project.optional-dependencies]
 dev = [
   "pyright==1.1.414",
-  "pytorch-ignite>=0.4.11,<0.6",
   "hypothesis>=6,<7",
   "monai==1.6.1", # Pinned upstream reference tests and generation only.
   "pytest>=8.4,<10",
   "ruff>=0.13,<1",
   "torch>=2.6,<3",
 ]
-
-[tool.uv.sources]
-medmlx-core = { git = "https://github.com/MedMLX/medmlx.git", rev = "6e4fb5a563032284780dd5b8d91f5c5cef5c4904", subdirectory = "packages/core" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/segresnet_mlx"]
@@ -90,8 +86,8 @@ extend-select = ["TID251", "TID252", "ANN401"]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.pyright]
-include = ["src", "tests"]
-extraPaths = ["src", "tests"]
+include = ["src", "tests", "scripts"]
+extraPaths = ["src", "tests", "scripts"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false

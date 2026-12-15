@@ -116,7 +116,7 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
   sliding windows. Neither normalizes intensities, applies activations or maps labels.
 - `load_network` checks tensor names, shapes and finite float32 values against
   `required_shapes(spec)` and raises `AssetNotReadyError` on a mismatch.
-- `WindowTelemetry` and `BundlePredictor` record bounded progress and timing.
+- `BundlePredictor` and `predict_logits` run sliding-window inference over preprocessed volumes.
 
 ## Use with MedMLX
 

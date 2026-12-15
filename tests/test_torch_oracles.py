@@ -40,7 +40,7 @@ def test_renal_segresnet_checkpoint_matches_monai_raw_logits(
     checkpoint = Path(checkpoint_root) / "renalStructures_CECT_segmentation/models/model.pt"
     assert checkpoint.is_file(), f"SegResNet checkpoint is missing: {checkpoint}"
     pytest.importorskip("mlx.core")
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     mx = import_mlx()
     if not mx.metal.is_available():

@@ -1,4 +1,4 @@
-"""JSON schemas for the public runner and window telemetry."""
+"""JSON schemas for the public runner result."""
 
 from __future__ import annotations
 

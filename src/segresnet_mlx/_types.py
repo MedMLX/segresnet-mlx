@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from typing import Literal, TypedDict
+    from typing import TypedDict
 
     import mlx.core as mx
     from medmlx_core.volume_workspace import VolumeWorkspace
@@ -14,6 +14,3 @@ if TYPE_CHECKING:
 
     class WorkspaceOptions(TypedDict, total=False):
         workspace: VolumeWorkspace
-
-    class AccumulationOptions(TypedDict, total=False):
-        accumulation: Literal["mlx"]

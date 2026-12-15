@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from medmlx_core.runtime import import_mlx
 from medmlx_core.weights import load_tensors
 
-from segresnet_mlx._runtime import import_mlx
 from segresnet_mlx.medmlx import MODEL_ID
 from segresnet_mlx.network import SegResNet
 from segresnet_mlx.topology import Precision, SegResNetSpec

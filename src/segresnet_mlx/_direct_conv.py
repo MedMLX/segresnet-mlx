@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import re
 from functools import lru_cache
 from typing import TYPE_CHECKING
+
+from medmlx_core.runtime import supports_pre_nax_simdgroup_conv
 
 if TYPE_CHECKING:
     from medmlx_core.typing import MetalKernel, MlxRuntime
@@ -25,7 +26,7 @@ def direct_conv_eligible(x: Array, weight: Array, mx: MlxRuntime) -> bool:
         and (width % 32 == 0 or width % 24 == 0)
         and 0 < x.size < 1 << 32
         # Disabling NAX on newer GPUs does not select the older reduction order.
-        and bool(re.fullmatch(r"applegpu_g1[3-6][a-z]*", str(mx.device_info().get("architecture"))))
+        and supports_pre_nax_simdgroup_conv(mx)
     )
 
 
@@ -116,13 +117,16 @@ def _kernel(mx: MlxRuntime) -> MetalKernel:
     )
 
 
-def direct_conv(x: Array, weight: Array, mx: MlxRuntime) -> Array:
+def direct_conv(
+    x: Array, weight: Array, mx: MlxRuntime, *, transposed: bool = False
+) -> Array:
     """Compute a bias-free, stride-one 3³ convolution with one voxel of zero padding."""
     batch, channels, depth, height, width = x.shape
     fragments = 4 if width % 32 == 0 else 3
     strips = batch * depth * height * width // (8 * fragments)
+    packed_weight = weight if transposed else mx.transpose(weight, (2, 3, 4, 1, 0))
     return _kernel(mx)(
-        inputs=[x, mx.transpose(weight, (2, 3, 4, 1, 0))],
+        inputs=[x, packed_weight],
         template=[
             ("B", batch), ("C", channels), ("D", depth),
             ("H", height), ("W", width), ("M", fragments),

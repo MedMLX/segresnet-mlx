@@ -72,6 +72,7 @@ class SegResNet:
         self._packed_cache = PackedWeightCache()
         self._fp16_weights: dict[str, Array] = {}
         self._1x1_weights: dict[tuple[str, bool], Array] = {}
+        self._direct_weights: dict[tuple[str, bool], Array] = {}
         self._zero_biases: dict[int, Array] = {}
         # Both convolution and normalization accumulation order affect sparse
         # released-checkpoint logits; correcting only one leaves amplified drift.
@@ -417,7 +418,12 @@ class SegResNet:
                 and b_in is None
                 and direct_conv_eligible(x_in, w_in, self._mx)
             ):
-                return direct_conv(x_in, w_in, self._mx)
+                cache_key = (weight_key, use_fp16)
+                direct_w = self._direct_weights.get(cache_key)
+                if direct_w is None:
+                    direct_w = self._mx.contiguous(self._mx.transpose(w_in, (2, 3, 4, 1, 0)))
+                    self._direct_weights[cache_key] = direct_w
+                return direct_conv(x_in, direct_w, self._mx, transposed=True)
             return conv3d_ncdhw(x_in, w_in, b_in, padding=padding, stride=stride, mx=self._mx)
         x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
         return self._operators.conv(

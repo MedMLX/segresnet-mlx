@@ -88,7 +88,7 @@ def test_registered_streaming_runner_preserves_upstream_labels_and_cleans_worksp
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     mx = import_mlx()
     arrays, _ = bundle_fixture("renal")
@@ -130,7 +130,7 @@ def test_runner_matches_the_original_upstream_pipeline(
     suffix: str,
 ) -> None:
     """Compare seeded runner logits and masks with recorded MONAI pipelines."""
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     mx = import_mlx()
     arrays, _ = bundle_fixture("renal")
@@ -175,7 +175,7 @@ def test_runner_fast_precisions_report_precision_and_valid_labels(
     precision: Literal["fast-fp32", "fast-fp16"],
 ) -> None:
     """Fast NAX precisions run end-to-end through the registered runner."""
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     mx = import_mlx()
     arrays, _ = bundle_fixture("renal")

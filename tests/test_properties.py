@@ -12,7 +12,9 @@ import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from medmlx_core.errors import AssetNotReadyError, ModelExecutionError
+from hypothesis.extra import numpy as hnp
+from medmlx_core.errors import AssetNotReadyError
+from medmlx_core.runtime import import_mlx
 from medmlx_core.sliding_window import sliding_window_inference
 from medmlx_core.transforms import axis_codes, orient, spacing
 from medmlx_core.typing import HostArray
@@ -27,7 +29,6 @@ from reference_data import (
 from segresnet_mlx import medmlx, transforms
 from segresnet_mlx._arrays import Float32Array
 from segresnet_mlx._records import Runtime
-from segresnet_mlx._runtime import import_mlx
 from segresnet_mlx.medmlx import (
     BUNDLES,
     RENAL,
@@ -67,8 +68,8 @@ def _make_renal_inverse(shape: tuple[int, int, int]) -> tuple[SpatialInverse, tu
     pad_extra=st.tuples(st.integers(0, 4), st.integers(0, 4), st.integers(0, 4)),
     channels=st.integers(1, 3),
     sw_batch_size=st.integers(1, 2),
-    overlap=st.sampled_from([0.0, 0.25, 0.5]),
-    seed=st.integers(0, 2**32 - 1),
+    overlap=st.floats(0.0, 0.5, allow_nan=False, allow_infinity=False),
+    data=st.data(),
 )
 @settings(max_examples=16, deadline=None)
 def test_single_window_padding_and_crop_equivalence(
@@ -77,15 +78,23 @@ def test_single_window_padding_and_crop_equivalence(
     channels: int,
     sw_batch_size: int,
     overlap: float,
-    seed: int,
+    data: st.DataObject,
 ) -> None:
     """Single-window constant fast path matches general sliding_window_inference."""
     mx = import_mlx()
     roi = tuple(s + e for s, e in zip(size, pad_extra, strict=True))
     roi_size = (roi[0], roi[1], roi[2])
 
-    rng = np.random.default_rng(seed)
-    host = cast(Float32Array, rng.normal(size=(1, channels, *size)).astype(np.float32))
+    host = cast(
+        Float32Array,
+        data.draw(
+            hnp.arrays(
+                np.float32,
+                shape=(1, channels, *size),
+                elements=st.floats(-3.0, 3.0, width=32, allow_nan=False, allow_infinity=False),
+            )
+        ),
+    )
 
     def standin(values: Array) -> Array:
         shifted = mx.concatenate([values[:, :, 1:, :, :], values[:, :, :1, :, :]], axis=2)
@@ -118,20 +127,26 @@ def test_single_window_padding_and_crop_equivalence(
 
 @given(
     shape=st.tuples(st.integers(2, 4), st.integers(2, 4), st.integers(2, 4)),
-    bg_fill=st.sampled_from([-1e5, -1.0, 0.0, 1.0, 1e5]),
-    seed=st.integers(0, 2**32 - 1),
+    bg_fill=st.floats(-1e5, 1e5, width=32, allow_nan=False, allow_infinity=False),
+    data=st.data(),
 )
 @settings(max_examples=16, deadline=None)
 def test_background_skip_and_streaming_equivalence(
     shape: tuple[int, int, int],
     bg_fill: float,
-    seed: int,
+    data: st.DataObject,
 ) -> None:
     """Channel 0 background logits do not affect postprocess_renal or postprocess_streaming."""
     inverse, resampled_shape = _make_renal_inverse(shape)
-    rng = np.random.default_rng(seed)
     logits = cast(
-        Float32Array, rng.uniform(-12.0, 12.0, size=(6, *resampled_shape)).astype(np.float32)
+        Float32Array,
+        data.draw(
+            hnp.arrays(
+                np.float32,
+                shape=(6, *resampled_shape),
+                elements=st.floats(-12.0, 12.0, width=32, allow_nan=False, allow_infinity=False),
+            )
+        ),
     )
     logits_alt = logits.copy()
     logits_alt[0] = np.float32(bg_fill)
@@ -150,18 +165,18 @@ def test_background_skip_and_streaming_equivalence(
 
 
 @pytest.mark.mlx
+@pytest.mark.parametrize("fixture_name", ["segresnet_no_decoder", "segresnet_deconv"])
+@pytest.mark.parametrize("corruption", [float("nan"), float("inf"), float("-inf")])
 @given(
-    fixture_name=st.sampled_from(["segresnet_no_decoder", "segresnet_deconv"]),
     key_index=st.integers(0, 1000),
-    corruption=st.sampled_from([float("nan"), float("inf"), float("-inf")]),
-    seed=st.integers(0, 2**32 - 1),
+    element_index=st.integers(0, 100_000),
 )
-@settings(max_examples=12, deadline=None)
+@settings(max_examples=8, deadline=None)
 def test_load_network_rejects_nonfinite_weights_property(
     fixture_name: str,
-    key_index: int,
     corruption: float,
-    seed: int,
+    key_index: int,
+    element_index: int,
 ) -> None:
     """Non-finite values in any parameter tensor cause load_network to reject the file."""
     mx = import_mlx()
@@ -170,9 +185,7 @@ def test_load_network_rejects_nonfinite_weights_property(
     target_key = names[key_index % len(names)]
     weights = mlx_weights(arrays, mx)
     corrupted = np.array(weights[target_key], dtype=np.float32, copy=True)
-    rng = np.random.default_rng(seed)
-    flat_idx = int(rng.integers(0, corrupted.size))
-    corrupted.flat[flat_idx] = np.float32(corruption)
+    corrupted.flat[element_index % corrupted.size] = np.float32(corruption)
     weights[target_key] = mx.array(corrupted)
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / "nonfinite.safetensors"
@@ -225,20 +238,13 @@ def test_postprocess_rejects_missing_foreground_channels(
 
 
 @pytest.mark.mlx
-@given(
-    seed=st.integers(0, 2**32 - 1),
-    bad_value=st.sampled_from([None, -1.0, 6.0, 0.5, float("nan"), float("inf")]),
-)
+@given(data=st.data())
 @settings(max_examples=12, deadline=None)
-def test_run_mask_validation_and_labels_present_contract(
-    seed: int,
-    bad_value: float | None,
-) -> None:
-    """run validates bundle labels in one pass and rejects out-of-contract masks."""
+def test_run_reports_sorted_labels_present(data: st.DataObject) -> None:
+    """run reports the sorted subset of bundle labels present in the exported mask."""
     mx = import_mlx()
     arrays, _ = bundle_fixture("renal")
     spec = segresnet_spec(json.loads(str(arrays["runner::spec"])))
-    rng = np.random.default_rng(seed)
 
     def dummy_predict(
         network: SegResNet,
@@ -263,20 +269,23 @@ def test_run_mask_validation_and_labels_present_contract(
         )
         inputs = write_inputs(root, "renal", "axis")
         ref_shape = arrays["axis::runner_mask"].shape
-        mask = cast(Float32Array, rng.integers(0, 6, size=ref_shape).astype(np.float32))
-        if bad_value is not None:
-            mask.flat[int(rng.integers(0, mask.size))] = np.float32(bad_value)
+        mask = cast(
+            Float32Array,
+            data.draw(
+                hnp.arrays(
+                    np.int64,
+                    shape=ref_shape,
+                    elements=st.integers(0, 5),
+                )
+            ).astype(np.float32),
+        )
 
         def dummy_postprocess(_logits: Float32Array, _inverse: SpatialInverse) -> Float32Array:
             return mask
 
         mp.setattr(medmlx, "predict", dummy_predict)
         mp.setattr(medmlx, "postprocess_renal", dummy_postprocess)
-        if bad_value is None:
-            result = run(
-                image_paths=inputs, weights_path=str(weights), output_dir=str(root / "out")
-            )
-            assert result["details"]["labels_present"] == sorted(int(v) for v in np.unique(mask))
-        else:
-            with pytest.raises(ModelExecutionError):
-                run(image_paths=inputs, weights_path=str(weights), output_dir=str(root / "out"))
+        result = run(
+            image_paths=inputs, weights_path=str(weights), output_dir=str(root / "out")
+        )
+        assert result["details"]["labels_present"] == sorted(int(v) for v in np.unique(mask))

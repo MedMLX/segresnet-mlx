@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
+import pytest
 from fixture_contracts import (
     Arrays,
     BundleMetadata,
@@ -39,8 +41,11 @@ def load_fixture(path: Path) -> tuple[Arrays, Metadata]:
         path.stem.startswith(("segresnet_", "predictor_"))
         or path.stem in {"nifti_reader", "medmlx_renal"}
     ):
-        path = ROOT / "work/real-reference" / path.name
-    assert path.is_file(), f"Regenerate the macOS arm64 upstream fixtures: {path}"
+        default_dir = ROOT / "work/real-reference"
+        ref_dir = Path(os.environ.get("MEDMLX_TEST_REFERENCES", str(default_dir))).expanduser()
+        path = ref_dir / path.name
+    if not path.is_file():
+        pytest.skip(f"Missing external upstream fixture (set MEDMLX_TEST_REFERENCES): {path}")
     with np.load(path, allow_pickle=False) as fixture:
         arrays = {key: fixture[key] for key in fixture.files if key != "metadata"}
         metadata = cast(Metadata, json.loads(str(fixture["metadata"])))

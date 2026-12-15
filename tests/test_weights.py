@@ -19,7 +19,7 @@ def test_load_network_rejects_invalid_checkpoints(
     no_decoder_reference: ModelFixture, tmp_path: Path, corruption: str
 ) -> None:
     """Reject missing, wrong-shaped, non-float32 or non-finite parameters."""
-    from segresnet_mlx._runtime import import_mlx
+    from medmlx_core.runtime import import_mlx
 
     mx = import_mlx()
     spec, arrays, _ = no_decoder_reference

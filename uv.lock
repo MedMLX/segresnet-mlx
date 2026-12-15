@@ -190,13 +190,17 @@ wheels = [
 [[package]]
 name = "medmlx-core"
 version = "0.3.7"
-source = { git = "https://github.com/MedMLX/medmlx.git?subdirectory=packages%2Fcore&rev=6e4fb5a563032284780dd5b8d91f5c5cef5c4904#6e4fb5a563032284780dd5b8d91f5c5cef5c4904" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "mlx" },
     { name = "numpy" },
     { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/df/6a/a03ca2efe5fb6ee30f69a4fbc0d48ba4451e98be826155cc61341217fef7/medmlx_core-0.3.7.tar.gz", hash = "sha256:4abfd7d630e7ac1181c9bb83faa854ce5b9447b690c774dd9f359eed822f8ae3", size = 179725, upload-time = "2026-12-15T03:25:04.189Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/ed/5a1ea59a24e2ce883cd043a1b0f55406d79f524c34e73ac653be2b8628b4/medmlx_core-0.3.7-py3-none-any.whl", hash = "sha256:80a3752046c70bb2093f7325d580d45d65c6ff49d571d508aa69c8e14d24119e", size = 207628, upload-time = "2026-12-15T03:25:03.161Z" },
 ]
 
 [package.optional-dependencies]
@@ -352,19 +356,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pytorch-ignite"
-version = "0.5.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "packaging" },
-    { name = "torch" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/55/9c/b0123b099d5be1f738fc77c0978e5e0317d0e0131259049aba480e7daa54/pytorch_ignite-0.5.5.tar.gz", hash = "sha256:2c14de75c939a3cc06d2e7de00b1e0a261917ef9bd874dac2e69d789dfa9cc64", size = 7543860, upload-time = "2026-07-22T15:12:49.468Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/a3/bce5615b7bfc0cfc98bc4ea699c4a9b23812375d0991385c6e5f74b37c5f/pytorch_ignite-0.5.5-py3-none-any.whl", hash = "sha256:9a397b0899968612efd00ac75bad64f20a9a91a8244f37bdcb8888af61455cf9", size = 371761, upload-time = "2026-07-22T15:12:46.25Z" },
-]
-
-[[package]]
 name = "pyyaml"
 version = "6.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -398,7 +389,6 @@ dev = [
     { name = "monai" },
     { name = "pyright" },
     { name = "pytest" },
-    { name = "pytorch-ignite" },
     { name = "ruff" },
     { name = "torch" },
 ]
@@ -406,13 +396,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6,<7" },
-    { name = "medmlx-core", extras = ["nifti"], git = "https://github.com/MedMLX/medmlx.git?subdirectory=packages%2Fcore&rev=6e4fb5a563032284780dd5b8d91f5c5cef5c4904" },
+    { name = "medmlx-core", extras = ["nifti"], specifier = ">=0.3.7,<0.4" },
     { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.32.5" },
     { name = "monai", marker = "extra == 'dev'", specifier = "==1.6.1" },
     { name = "numpy", specifier = ">=2.0,<3" },
     { name = "pyright", marker = "extra == 'dev'", specifier = "==1.1.414" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4,<10" },
-    { name = "pytorch-ignite", marker = "extra == 'dev'", specifier = ">=0.4.11,<0.6" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.13,<1" },
     { name = "torch", marker = "extra == 'dev'", specifier = ">=2.6,<3" },
 ]

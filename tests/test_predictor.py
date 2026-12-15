@@ -8,8 +8,6 @@ from typing import TYPE_CHECKING, Literal, cast
 from fixture_contracts import NumericArrays, PredictorMetadata
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from medmlx_core.typing import MlxRuntime
 
     from segresnet_mlx._types import Array
@@ -20,8 +18,7 @@ from medmlx_core.errors import InvalidInputError
 from reference_data import FIXTURES, load_fixture, mlx_weights, segresnet_spec
 
 from segresnet_mlx import SegResNet, SlidingWindowConfig, predict_logits
-from segresnet_mlx.predictor import BundlePredictor
-from segresnet_mlx.telemetry import WindowTelemetry
+from segresnet_mlx.predictor import BundlePredictor, NonFiniteLogitsError
 
 pytestmark = pytest.mark.mlx
 
@@ -43,44 +40,34 @@ def test_forward_retains_network_logits(device_input: bool, mx: MlxRuntime) -> N
 
 @pytest.mark.parametrize("failure", ["input_dtype", "input_nonfinite", "output_nonfinite"])
 @pytest.mark.parametrize("device_input", [False, True])
-def test_forward_validation_records_failure(
-    failure: str, device_input: bool, mx: MlxRuntime, tmp_path: Path,
+def test_forward_validation_rejects_bad_inputs_and_nonfinite_outputs(
+    failure: str, device_input: bool, mx: MlxRuntime,
 ) -> None:
-    """Both input boundaries reject bad data and output failures close telemetry."""
+    """Both input boundaries reject bad data and non-finite network outputs fail loudly."""
     host = np.ones((1, 1, 2, 3, 4), dtype=np.float32)
     if failure == "input_dtype":
         host = host.astype(np.float16)
     elif failure == "input_nonfinite":
         host.flat[0] = np.nan
-    telemetry = WindowTelemetry(tmp_path / "windows.json", {})
 
     def network(values: Array) -> Array:
         return values * float("inf")
 
-    predictor = BundlePredictor(network, mx=mx, telemetry=telemetry)
-    expected = RuntimeError if failure == "output_nonfinite" else InvalidInputError
+    predictor = BundlePredictor(network, mx=mx)
+    expected = NonFiniteLogitsError if failure == "output_nonfinite" else InvalidInputError
     with pytest.raises(expected):
         predictor.forward(mx.array(host) if device_input else host)
-    assert telemetry.record["status"] == "failed"
-    assert telemetry.record["window_count"] == 0
 
 
 @pytest.mark.parametrize("accumulation", ["numpy", "mlx"])
-def test_volume_telemetry_counts_completed_windows(
-    mx: MlxRuntime, tmp_path: Path, accumulation: Literal["numpy", "mlx"],
+def test_predict_logits_rejects_nonfinite_outputs(
+    accumulation: Literal["numpy", "mlx"], mx: MlxRuntime,
 ) -> None:
-    """Validated device patches retain the caller-owned telemetry lifecycle."""
+    """Sliding-window MLX and host blending raise NonFiniteLogitsError on non-finite logits."""
     host = np.ones((1, 1, 5, 3, 4), dtype=np.float32)
-    telemetry = WindowTelemetry(tmp_path / "windows.json", {})
-    predictor = BundlePredictor(lambda values: values * 2, mx=mx, telemetry=telemetry)
-    result = predictor.predict_logits(
-        host, SlidingWindowConfig((3, 3, 4)), accumulation=accumulation
-    )
-    np.testing.assert_array_equal(result, host * 2)
-    assert telemetry.record["window_count"] == 2
-    assert telemetry.record["status"] == "running"
-    telemetry.finish()
-    assert telemetry.record["status"] == "completed"
+    predictor = BundlePredictor(lambda values: values * float("inf"), mx=mx)
+    with pytest.raises(NonFiniteLogitsError, match="non-finite logits"):
+        predictor.predict_logits(host, SlidingWindowConfig((3, 3, 4)), accumulation=accumulation)
 
 
 @pytest.mark.parametrize(

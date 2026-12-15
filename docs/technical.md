@@ -26,17 +26,17 @@ host blending at ROI 32^3, and 156 MB against 116 MB at ROI 64^3. The slab adds 
 ## Renal runner on a kidney-region crop
 
 The measurements used `segresnet-renal-cect` on an Apple M1 Max with 64 GB of
-memory, macOS 27.2.1, MLX 0.32.4, and `medmlx-core` 0.3.1. The baseline was
-`49a86c7`. A 270×160×63 crop of the HCC-TACE-Seg HCC_063 contrast CT was supplied
+memory, macOS 27.2.1, MLX 0.32.4, and `medmlx-core` 0.3.1. The baseline was the
+pre-patch single-volume runner. A 270×160×63 crop of the HCC-TACE-Seg HCC_063 contrast CT was supplied
 to all three phase inputs. The crop uses voxel ranges `[108:378, 217:377, 13:76]`
 on the prepared LPS grid. The runner resampled it to 290×172×195 and used 36
 windows with the default `source-fp32` precision, 96³ ROI, batch size 4, and
 overlap 0.25.
 
-Perfkit alternated fresh workers over ten paired rounds for loading and six for
-each transform. Preprocessing used preloaded voxels. Postprocessing used the
-same baseline model logits and inverse geometry in every worker. Each cell shows
-the median warm time in milliseconds and peak process footprint in Perfkit MB.
+Fresh workers alternated over ten paired rounds for loading and six for each
+transform. Preprocessing used preloaded voxels. Postprocessing used the same
+baseline model logits and inverse geometry in every worker. Each cell shows the
+median warm time in milliseconds and peak process footprint in decimal MB.
 
 | Measured stage | Baseline (ms / MB) | Corner reuse (ms / MB) | Single NIfTI read (ms / MB) |
 | :--- | ---: | ---: | ---: |
@@ -53,13 +53,11 @@ corner reuse for adoption on both CT sizes. A dash indicates an unmeasured
 comparison.
 
 Full-run calls included loading weights and inputs, both transforms, inference,
-and compressed mask writing. Perfkit marked the time and footprint comparison
-diagnostic. Its six paired rounds cover part of the five-variant order schedule,
-and the standard timing output omits the MLX allocator peak. A separate,
-balanced ten-round pair read `details.peak_mlx_bytes` after a single run in each
-fresh worker.
+and compressed mask writing. Six paired rounds cover the five-variant order
+schedule, and a separate balanced ten-round pair read `details.peak_mlx_bytes`
+after a single run in each fresh worker.
 
-| Measured full-run variant | First call (s) | Warm call (s) | Peak process footprint (Perfkit MB) | Peak MLX (decimal MB) |
+| Measured full-run variant | First call (s) | Warm call (s) | Peak process footprint (decimal MB) | Peak MLX (decimal MB) |
 | :--- | ---: | ---: | ---: | ---: |
 | Baseline, host blending | 5.884 | 5.794 | 7912.7 | 4056.0 |
 | Corner reuse | 5.355 | 5.305 | 8003.7 | 4056.0 |
@@ -145,16 +143,16 @@ They supplied one scan to all three phase inputs, using the 270×160×63 crop an
 the complete 512×512×99 HCC_063 contrast CT. At 0.8 mm, the full scan resampled
 to 550×550×307 and used 256 windows with the same settings as the crop.
 
-Perfkit 0.3.0.dev0 used six balanced rounds per input with one uncounted
-warm-up process per variant. The six variants differed only in the cache limit
-set for inference through `mx.set_cache_limit`. Each fresh process imported the
-runtime, loaded inputs and weights, ran preprocessing, inference and
-postprocessing, and wrote the compressed NIfTI mask. `/usr/bin/time -p` measured
-process wall time outside the GPU lock wait. Inference time came from the runner's `details.seconds`,
+Six balanced rounds per input ran with one uncounted warm-up process per
+variant. The six variants differed only in the cache limit set for inference
+through `mx.set_cache_limit`. Each fresh process imported the runtime, loaded
+inputs and weights, ran preprocessing, inference and postprocessing, and wrote
+the compressed NIfTI mask. `/usr/bin/time -p` measured process wall time outside
+the GPU lock wait. Inference time came from the runner's `details.seconds`,
 active MLX peak from `details.peak_mlx_bytes`, and process peak from macOS's
 lifetime physical footprint counter. The table gives medians across the counted
-processes and Perfkit's 96.9% paired intervals for wall-time change. Memory units
-are decimal MB.
+processes and 96.9% paired intervals for wall-time change. Memory units are
+decimal MB.
 
 | Input | Cache limit | Wall (s) | Inference (s) | Peak MLX (MB) | Peak footprint (MB) | Wall-time change, 96.9% interval |
 | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
@@ -180,8 +178,8 @@ retains MLX's default cache limit.
 ### Corner reuse, paired full-run comparison
 
 The follow-up used the single-read renal runner and MLX's default cache limit
-on the same M1 Max. Perfkit alternated the baseline and the corner-reuse patch
-over eight counted rounds per input, using the full-process timing and memory
+on the same M1 Max, alternating the baseline and the corner-reuse patch over
+eight counted rounds per input using the full-process timing and memory
 counters above.
 
 | Input | Wall (s), baseline → patch | Wall-time change, 99.2% interval | Peak footprint (MB), baseline → patch | Footprint change | Peak MLX (MB), baseline → patch |
@@ -207,9 +205,9 @@ before.
 
 The comparison used slices 40 to 59 of the HCC_063 contrast CT (512×512×20 at
 0.86×0.86×2.5 mm) for all three phase inputs on the same M1 Max. The runner
-resampled the slab to 550×550×60 and padded it to 96 planes. Perfkit alternated
-the corner-reuse runner with and without the plane-range gather over six
-counted rounds, using the full-process timing and memory counters above.
+resampled the slab to 550×550×60 and padded it to 96 planes, alternating the
+corner-reuse runner with and without the plane-range gather over six counted
+rounds using the full-process timing and memory counters above.
 
 | Measure | Corner reuse | With plane-range gather | 96.9% paired interval |
 | :--- | ---: | ---: | :--- |

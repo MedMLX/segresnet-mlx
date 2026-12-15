@@ -15,7 +15,6 @@ if TYPE_CHECKING:
     from segresnet_mlx.predictor import BundlePredictor as BundlePredictor
     from segresnet_mlx.predictor import SlidingWindowConfig as SlidingWindowConfig
     from segresnet_mlx.predictor import predict_logits as predict_logits
-    from segresnet_mlx.telemetry import WindowTelemetry as WindowTelemetry
     from segresnet_mlx.topology import SegResNetSpec as SegResNetSpec
     from segresnet_mlx.weights import load_network as load_network
     from segresnet_mlx.weights import required_shapes as required_shapes
@@ -28,7 +27,6 @@ _EXPORTS = {
     "SegResNet": "segresnet_mlx.network",
     "SegResNetSpec": "segresnet_mlx.topology",
     "SlidingWindowConfig": "segresnet_mlx.predictor",
-    "WindowTelemetry": "segresnet_mlx.telemetry",
     "forward_patch": "segresnet_mlx.inference",
     "load_network": "segresnet_mlx.weights",
     "predict_logits": "segresnet_mlx.predictor",
@@ -42,7 +40,6 @@ __all__ = [
     "SegResNet",
     "SegResNetSpec",
     "SlidingWindowConfig",
-    "WindowTelemetry",
     "forward_patch",
     "load_network",
     "predict_logits",

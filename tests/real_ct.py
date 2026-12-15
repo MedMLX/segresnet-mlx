@@ -1,8 +1,10 @@
 """Source-aligned HCC-TACE inputs for released-network numerical tests."""
 
+import os
 from pathlib import Path
 
 import numpy as np
+import pytest
 from medmlx_core.volumes import read_volume
 
 from segresnet_mlx._arrays import Float32Array
@@ -10,9 +12,16 @@ from segresnet_mlx._arrays import Float32Array
 
 def renal_input(seed: int, *, sparse: bool) -> Float32Array:
     """Build three co-registered channels from CT; sparse cases retain liver voxels."""
-    root = Path.home() / ".cache/medmlx/test-data"
-    ct = read_volume(root / "hcc_063_ct.nii.gz")
-    liver = read_volume(root / "hcc_063_liver.nii.gz", dtype=None)
+    default_root = Path.home() / ".cache/medmlx/test-data"
+    root = Path(os.environ.get("MEDMLX_TEST_DATA_DIR", str(default_root))).expanduser()
+    ct_path = Path(os.environ.get("MEDMLX_TEST_CT", str(root / "hcc_063_ct.nii.gz"))).expanduser()
+    liver_path = Path(
+        os.environ.get("MEDMLX_TEST_LIVER", str(root / "hcc_063_liver.nii.gz"))
+    ).expanduser()
+    if not ct_path.is_file() or not liver_path.is_file():
+        pytest.skip(f"Missing external test data (set MEDMLX_TEST_CT/MEDMLX_TEST_LIVER): {ct_path}")
+    ct = read_volume(ct_path)
+    liver = read_volume(liver_path, dtype=None)
     if ct.data.shape != liver.data.shape or not np.allclose(ct.affine, liver.affine):
         raise ValueError("HCC-TACE CT and liver grids differ")
     size = 96 if sparse else 8
