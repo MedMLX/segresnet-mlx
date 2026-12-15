@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from segresnet_mlx.inference import forward_patch as forward_patch
+    from segresnet_mlx.medmlx import load_model as load_model
     from segresnet_mlx.medmlx import run as run
     from segresnet_mlx.network import SegResNet as SegResNet
     from segresnet_mlx.predictor import BUNDLE_CONFIGS as BUNDLE_CONFIGS
@@ -28,6 +29,7 @@ _EXPORTS = {
     "SegResNetSpec": "segresnet_mlx.topology",
     "SlidingWindowConfig": "segresnet_mlx.predictor",
     "forward_patch": "segresnet_mlx.inference",
+    "load_model": "segresnet_mlx.medmlx",
     "load_network": "segresnet_mlx.weights",
     "predict_logits": "segresnet_mlx.predictor",
     "required_shapes": "segresnet_mlx.weights",
@@ -41,6 +43,7 @@ __all__ = [
     "SegResNetSpec",
     "SlidingWindowConfig",
     "forward_patch",
+    "load_model",
     "load_network",
     "predict_logits",
     "required_shapes",

@@ -99,6 +99,7 @@ RENAL_CECT_MODEL: ModelDeclaration = {
         "same_grid": True,
     }],
     "run": "segresnet_mlx.medmlx:run",
+    "cohort": "segresnet_mlx.medmlx:load_model",
     # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
     "peak_memory_gb": 2.8,
     "summary": "Renal structures from arterial, venous and excretory phase CT.",
@@ -173,7 +174,8 @@ def run(
     0-5, as the bundle's ``SaveImaged`` wrote them. Every argument and output target
     is checked before weights download or inputs load. Meter and micron headers
     are converted to mm and an unspecified unit is taken as mm. Paths are not
-    locked against concurrent replacement after the alias check.
+    locked against concurrent replacement after the alias check. To segment several
+    studies with one loaded network, use :func:`load_model`.
 
     ``precision="compensated-fp32"`` uses Metal float pairs for convolution and
     GroupNorm accumulation, with float32 layer boundaries. Its source comparison
@@ -231,11 +233,121 @@ def run(
     weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
-    reference_shape = volumes[0].shape
-    reference_affine = volumes[0].affine
     from segresnet_mlx.weights import load_network
 
     network = load_network(weights, spec=config.spec, precision=precision)
+    return _segment(
+        network, config, volumes, mask_path, precision=precision, streaming=streaming,
+        scratch_dir=scratch_dir, revision=weights_revision(weights.parent), started=started,
+    )
+
+
+class SegResNetModel:
+    """One loaded renal SegResNet reused for serial three-phase CTs until :meth:`close`.
+
+    Weight admission and network construction happen once, for one ``precision``;
+    each :meth:`run` call then has the one-shot :func:`run` contract for one study.
+    The model owns only the network: volumes, logits and masks belong to each call,
+    and MLX's buffer cache is cleared after each call. ``weights_revision`` is read
+    at loading, and each call's ``load_inputs_and_weights`` covers reading the
+    phases only.
+    """
+
+    def __init__(
+        self, *, weights_path: PathLike | None = None, precision: Precision = "source-fp32"
+    ) -> None:
+        """Admit and load the checkpoint, raising like :func:`run`."""
+        _check_precision(precision)
+        self._mx = import_mlx()
+        weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
+        from segresnet_mlx.weights import load_network
+
+        self._precision: Precision = precision
+        self._revision = weights_revision(weights.parent)
+        self._network: SegResNet | None = load_network(
+            weights, spec=BUNDLES[RENAL].spec, precision=precision
+        )
+
+    def run(
+        self,
+        *,
+        image_paths: Mapping[str, PathLike],
+        output_dir: PathLike,
+        overwrite: bool = False,
+        streaming: bool = False,
+        scratch_dir: PathLike | None = None,
+    ) -> RunResult:
+        """Segment one three-phase study with the loaded network; see :func:`run`.
+
+        Raises:
+            RuntimeError: The model is closed.
+        """
+        network = self._network
+        if network is None:
+            raise RuntimeError("SegResNet model is closed")
+        config = BUNDLES[RENAL]
+        sources, mask_path = _check_arguments(
+            config,
+            image_paths,
+            output_dir,
+            overwrite=overwrite,
+            precision=self._precision,
+            streaming=streaming,
+            scratch_dir=scratch_dir,
+        )
+        started = time.perf_counter()
+        try:
+            volumes = load_inputs(list(sources.items()))
+            return _segment(
+                network, config, volumes, mask_path, precision=self._precision,
+                streaming=streaming, scratch_dir=scratch_dir, revision=self._revision,
+                started=started,
+            )
+        finally:
+            # Return this case's freed buffers so the next case starts from the
+            # resident weights alone, as a one-shot run in a new process would.
+            self._mx.clear_cache()
+
+    def close(self) -> None:
+        """Release the network; later :meth:`run` calls raise ``RuntimeError``."""
+        self._network = None
+        self._mx.clear_cache()
+
+    def __enter__(self) -> SegResNetModel:
+        """Return this model for a ``with`` block that closes it on exit."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Close the model."""
+        self.close()
+
+
+def load_model(
+    *, weights_path: PathLike | None = None, precision: Precision = "source-fp32"
+) -> SegResNetModel:
+    """Load the renal SegResNet once to segment several studies, or for a MedMLX cohort.
+
+    ``weights_path`` and ``precision`` have their meaning in :func:`run`. Close the
+    returned model, or use it as a context manager, to release it.
+    """
+    return SegResNetModel(weights_path=weights_path, precision=precision)
+
+
+def _segment(
+    network: SegResNet,
+    config: Bundle,
+    volumes: list[Volume],
+    mask_path: Path,
+    *,
+    precision: Precision,
+    streaming: bool,
+    scratch_dir: PathLike | None,
+    revision: str | None,
+    started: float,
+) -> RunResult:
+    """Preprocess, predict, restore and publish one study read by :func:`load_inputs`."""
+    reference_shape = volumes[0].shape
+    reference_affine = volumes[0].affine
     loaded = time.perf_counter()
     image, inverse = preprocess_renal(volumes)
     del volumes
@@ -287,7 +399,7 @@ def run(
             )
         },
         "details": {
-            "weights_revision": weights_revision(weights.parent),
+            "weights_revision": revision,
             "bundle": RENAL,
             "precision": precision,
             "streaming": streaming,
@@ -330,14 +442,7 @@ def _check_arguments(
 
     Returns the input files by channel, in network order, and the mask path.
     """
-    if precision not in {
-        "source-fp32",
-        "fast-fp32",
-        "fast-fp16",
-        "compensated-fp32",
-        "compensated-fp48",
-    }:
-        raise InvalidInputError(f"Unknown SegResNet precision {precision!r}")
+    _check_precision(precision)
     sources = input_channels(image_paths, config.channels)
     if not isinstance(cast(object, streaming), bool):
         raise InvalidInputError("streaming must be true or false")
@@ -347,6 +452,18 @@ def _check_arguments(
         output_dir, {"mask": OUTPUT_NAME}, overwrite=overwrite, inputs=sources.values()
     )
     return sources, targets["mask"]
+
+
+def _check_precision(precision: Precision) -> None:
+    """Reject a precision the renal SegResNet does not implement."""
+    if precision not in {
+        "source-fp32",
+        "fast-fp32",
+        "fast-fp16",
+        "compensated-fp32",
+        "compensated-fp48",
+    }:
+        raise InvalidInputError(f"Unknown SegResNet precision {precision!r}")
 
 
 def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInverse]:
@@ -512,4 +629,4 @@ def predict(
     return logits, {"device": str(mx.default_device()), "peak_bytes": mx.get_peak_memory()}
 
 
-__all__ = ["BUNDLES", "OUTPUT_NAME", "RENAL_CECT_MODEL", "run"]
+__all__ = ["BUNDLES", "OUTPUT_NAME", "RENAL_CECT_MODEL", "SegResNetModel", "load_model", "run"]

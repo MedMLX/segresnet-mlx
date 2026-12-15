@@ -120,6 +120,37 @@ def test_registered_streaming_runner_preserves_upstream_labels_and_cleans_worksp
     assert not list(scratch.iterdir())
 
 
+@pytest.mark.mlx
+def test_loaded_model_reproduces_upstream_masks_across_studies(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One loaded network gives each study's upstream mask in turn, then rejects reuse."""
+    from medmlx_core.runtime import import_mlx
+
+    mx = import_mlx()
+    arrays, _ = bundle_fixture("renal")
+    spec = segresnet_spec(json.loads(str(arrays["runner::spec"])))
+    monkeypatch.setitem(BUNDLES, RENAL, replace(BUNDLES[RENAL], spec=spec, roi_size=(8, 8, 8)))
+    weights = tmp_path / "weights"
+    weights.mkdir()
+    mx.save_safetensors(str(weights / WEIGHTS_NAME), mlx_weights(arrays, mx, "runner::weight::"))
+    cases = ("axis", "oblique", "flipped")
+    with medmlx.load_model(weights_path=str(weights)) as model:
+        for case in cases:
+            result = model.run(
+                image_paths=write_inputs(tmp_path, "renal", case),
+                output_dir=str(tmp_path / case),
+            )
+            np.testing.assert_array_equal(
+                read_volume(result["outputs"]["mask"]).data, arrays[f"{case}::runner_mask"]
+            )
+    with pytest.raises(RuntimeError):
+        model.run(
+            image_paths=write_inputs(tmp_path, "renal", "axis"), output_dir=str(tmp_path / "x")
+        )
+
+
 @pytest.mark.parametrize("case", ["axis", "flipped", "oblique"])
 @pytest.mark.parametrize("suffix", ["runner", "runner_decoder"])
 @pytest.mark.mlx

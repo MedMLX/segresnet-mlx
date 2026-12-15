@@ -56,6 +56,21 @@ Weights download from [`MedMLX/segresnet-renal-cect-mlx`](https://huggingface.co
 on first use; `medmlx setup segresnet-renal-cect` downloads ahead of time. For local
 weights, pass `weights_path` as a folder containing `segresnet-renal-cect.safetensors`.
 
+To segment several studies with one loaded network, use `load_model`. It takes
+`weights_path` and `precision`; each `model.run` call takes the other arguments of `run`:
+
+```python
+from segresnet_mlx import load_model
+
+with load_model() as model:
+    for case in ["case1", "case2"]:
+        phases = ("arterial", "venous", "excretory")
+        model.run(
+            image_paths={phase: f"{case}/{phase}.nii.gz" for phase in phases},
+            output_dir=f"out/{case}",
+        )
+```
+
 ### Inputs and outputs
 
 | Argument | Meaning |
