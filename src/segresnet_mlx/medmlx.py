@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from segresnet_mlx.network import SegResNet
 
 import numpy as np
+from medmlx_core.declarations import ModelDeclaration
 from medmlx_core.errors import (
     InvalidInputError,
     ModelExecutionError,
@@ -84,7 +85,7 @@ BUNDLES: dict[str, Bundle] = {
     ),
 }
 
-RENAL_CECT_MODEL = {
+RENAL_CECT_MODEL: ModelDeclaration = {
     "id": "segresnet-renal-cect",
     "label": "SegResNet renal CECT",
     "task": "segmentation",
