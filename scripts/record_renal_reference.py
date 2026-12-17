@@ -98,7 +98,7 @@ def main() -> None:
         [
             transforms_mod.LoadImaged(keys=keys, image_only=False),
             transforms_mod.EnsureChannelFirstd(keys=keys),
-            transforms_mod.Orientationd(keys=keys, axcodes="LPS", labels=None),
+            transforms_mod.Orientationd(keys=keys, axcodes="LPS"),
             transforms_mod.Spacingd(keys=keys, pixdim=(0.8, 0.8, 0.8), mode="bilinear"),
             source.ConcatImages(keys_merge=keys, keys_out="image"),
             transforms_mod.ScaleIntensityRanged(
