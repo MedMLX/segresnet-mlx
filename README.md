@@ -138,7 +138,7 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
 Follow the [MedMLX MCP setup guide](https://github.com/MedMLX/medmlx/blob/main/docs/mcp.md) to run `segresnet-renal-cect` from an MCP client. Weights download on first use.
 
 ```sh
-uv tool install --python 3.13 "medmlx[segment,mcp]"
+uv tool install --python 3.13 "medmlx[all,mcp]"
 medmlx describe segresnet-renal-cect
 ```
 
