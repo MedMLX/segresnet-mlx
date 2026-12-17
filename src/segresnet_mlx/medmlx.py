@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
     from segresnet_mlx.network import SegResNet
 
 import numpy as np
-from medmlx_core.declarations import ModelDeclaration
+from medmlx_core.declarations import EstimateImage, ModelDeclaration
 from medmlx_core.errors import (
     InvalidInputError,
     ModelExecutionError,
@@ -99,6 +100,8 @@ RENAL_CECT_MODEL: ModelDeclaration = {
         "same_grid": True,
     }],
     "run": "segresnet_mlx.medmlx:run",
+    "validate_arguments": "segresnet_mlx.medmlx:validate_arguments",
+    "estimate_peak_bytes": "segresnet_mlx.medmlx:estimate_peak_bytes",
     "cohort": "segresnet_mlx.medmlx:load_model",
     # Measured MLX peak for a 270x160x63 three-phase CT crop; larger inputs need more.
     "peak_memory_gb": 2.8,
@@ -152,6 +155,33 @@ class SpatialInverse:
     orientation: str
     resampling: transforms.Resampling
     affine: Float64Array
+
+
+def estimate_peak_bytes(
+    *, arguments: Mapping[str, object], images: Sequence[EstimateImage],
+    device: Mapping[str, object],
+) -> int | None:
+    """Project the three aligned renal phases onto the model's 0.8 mm grid."""
+    if len(images) != 3 or arguments.get("weights_path") is not None:
+        return None
+    shape, spacing = images[0]["shape"], images[0]["spacing_mm"]
+    if len(shape) != 3 or not spacing or len(spacing) != 3:
+        return None
+    extent = [n * mm for n, mm in zip(shape, spacing, strict=True)]
+    if not all(math.isfinite(x) and 0 < x < 2**31 for x in extent):
+        return None
+    # Bound the full field of view before foreground cropping. The default dense
+    # path retains six logits and a normalizer alongside the three input phases.
+    voxels = math.prod(math.ceil(x / mm) for x, mm in zip(extent, _RENAL_SPACING, strict=True))
+    channels = 3 if arguments.get("streaming") else 3 + 6 + 1
+    return 2_800_000_000 + 4 * channels * max(0, voxels - 270 * 160 * 63)
+
+
+def validate_arguments(*, precision: Precision, streaming: object, **_: object) -> None:
+    """Validate inference options before opening the three contrast phases."""
+    _check_precision(precision)
+    if type(streaming) is not bool:
+        raise InvalidInputError("streaming must be true or false")
 
 
 def run(
