@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, BinaryIO, Protocol, cast
 import nibabel as nib_runtime
 import numpy as np
 import torch
+from reference_versions import reference_versions
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -43,9 +44,7 @@ class _SavezFn(Protocol):
 
 def main() -> None:
     """Read real CT voxels under the pre-existing qform and sform test cases."""
-    monai = import_module("monai")
-    if getattr(monai, "__version__", None) != "1.6.0" or not torch.__version__.startswith("2.14."):
-        raise ValueError("MONAI 1.6.0 and Torch 2.14 are required")
+    versions = reference_versions()
     default_ct = Path.home() / ".cache/medmlx/test-data/hcc_063_ct.nii.gz"
     ct_path = Path(os.environ.get("MEDMLX_TEST_CT", str(default_ct))).expanduser()
     if not ct_path.is_file():
@@ -62,6 +61,7 @@ def main() -> None:
             key: cast("NumericArray", source[key]) for key in source.files
         }
     metadata = cast(dict[str, object], json.loads(str(arrays["metadata"].item())))
+    metadata.update(versions)
     metadata["image_source"] = "HCC-TACE-Seg HCC_063 contrast CT"
     metadata.pop("seed", None)
     arrays["metadata"] = np.asarray(json.dumps(metadata, allow_nan=False))

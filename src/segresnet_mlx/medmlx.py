@@ -348,7 +348,9 @@ def _segment(
     reference_affine = volumes[0].affine
     loaded = time.perf_counter()
     image, inverse = preprocess_renal(volumes)
-    del volumes
+    # The one-shot and resident callers also hold this private list. Drop the
+    # phase arrays here, before allocating inference buffers.
+    volumes.clear()
     network_shape = list(image.shape[2:])
     prepared = time.perf_counter()
     # Transfer ownership before inference. Retaining both copies of a three-phase
@@ -474,12 +476,12 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
     ``(1, 3, *spatial)`` float32 network input, with spatial axes in (L, P, S)
     order, and the arterial key's inverse record.
     """
-    channels: list[Float32Array] = []
+    channels: Float32Array | None = None
     record: SpatialInverse | None = None
     first_shape: tuple[int, ...] | None = None
     first_pixdim: Float64Array | None = None
     output_shape: tuple[int, ...] | None = None
-    for volume in volumes:
+    for index, volume in enumerate(volumes):
         oriented, affine = orient(volume.data[None], volume.affine, "LPS")
         pixdim = affine_to_spacing(affine, 3)
         if first_shape is None or first_pixdim is None:
@@ -496,18 +498,20 @@ def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInvers
             spatial_size=output_shape if should_match else None,
             backend="metal",
         )
-        if output_shape is None:
+        if channels is None:
             output_shape = resampled.shape[1:]
+            channels = np.empty((len(volumes), *output_shape), dtype=np.float32)
+        elif resampled.shape[1:] != output_shape:
+            raise ValueError("Renal phases must share a resampled grid")
         if record is None:
             resampling = transforms.Resampling(affine, oriented.shape[1:])
             record = SpatialInverse(axis_codes(volume.affine), resampling, resampled_affine)
-        # Scaling is pointwise. Release each unscaled grid before resampling
-        # the next phase instead of building a second three-channel volume.
-        channels.append(scale_intensity_range(resampled, -1000, 1000, 0.0, 1.0))
+        # Fill the final tensor one phase at a time to avoid a full concatenation.
+        channels[index] = scale_intensity_range(resampled[0], -1000, 1000, 0.0, 1.0)
         del resampled, oriented
-    if record is None:
+    if record is None or channels is None:
         raise ValueError("preprocess_renal requires at least one volume")
-    return transforms.concatenate(channels)[None], record
+    return channels[None], record
 
 
 def _check_renal_logits(logits: Float32Array, caller: str) -> None:

@@ -17,6 +17,7 @@ import nibabel as nib_runtime
 import numpy as np
 import torch
 from monai.inferers.inferer import SlidingWindowInferer
+from reference_versions import reference_versions
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -73,7 +74,7 @@ def main() -> None:
     _ensure_repo_paths()
     from reference_contracts import Network, Spec, seeded_network
 
-    monai = import_module("monai")
+    versions = reference_versions()
     data_mod = import_module("monai.data")
     transforms_mod = import_module("monai.transforms")
     meta_tensor = cast(Callable[[torch.Tensor], object], data_mod.MetaTensor)
@@ -82,8 +83,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     args = parser.parse_args()
-    if getattr(monai, "__version__", None) != "1.6.0" or not torch.__version__.startswith("2.14."):
-        raise ValueError("MONAI 1.6.0 and Torch 2.14 are required")
     if args.bundle.name != "8ccbcd9573c004dc435d1913c0459ccd1a110ed1":
         raise ValueError("Supply the pinned renal bundle snapshot")
     spec = importlib.util.spec_from_file_location(
@@ -99,7 +98,7 @@ def main() -> None:
         [
             transforms_mod.LoadImaged(keys=keys, image_only=False),
             transforms_mod.EnsureChannelFirstd(keys=keys),
-            transforms_mod.Orientationd(keys=keys, axcodes="LPS"),
+            transforms_mod.Orientationd(keys=keys, axcodes="LPS", labels=None),
             transforms_mod.Spacingd(keys=keys, pixdim=(0.8, 0.8, 0.8), mode="bilinear"),
             source.ConcatImages(keys_merge=keys, keys_out="image"),
             transforms_mod.ScaleIntensityRanged(
@@ -134,6 +133,7 @@ def main() -> None:
             key: cast("NumericArray", fixture[key]) for key in fixture.files
         }
     metadata = cast(dict[str, object], json.loads(str(arrays["metadata"].item())))
+    metadata.update(versions)
     metadata["image_source"] = "HCC-TACE-Seg HCC_063 contrast CT (same scan in all three channels)"
     torch.set_num_threads(1)
     models: dict[str, Network] = {}

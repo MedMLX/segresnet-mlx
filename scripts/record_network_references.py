@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import os
 import sys
-from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Protocol, cast
 
 import nibabel as nib_runtime
 import numpy as np
 import torch
+from reference_versions import reference_versions
 
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
@@ -46,9 +46,7 @@ def main() -> None:
     from fixture_contracts import from_numpy
     from reference_contracts import Spec, seeded_network
 
-    monai = import_module("monai")
-    if getattr(monai, "__version__", None) != "1.6.0" or not torch.__version__.startswith("2.14."):
-        raise ValueError("MONAI 1.6.0 and Torch 2.14 are required")
+    versions = reference_versions()
     default_ct = Path.home() / ".cache/medmlx/test-data/hcc_063_ct.nii.gz"
     ct_path = Path(os.environ.get("MEDMLX_TEST_CT", str(default_ct))).expanduser()
     if not ct_path.is_file():
@@ -67,6 +65,7 @@ def main() -> None:
                 key: cast("NumericArray", data[key]) for key in data.files
             }
         metadata = cast(dict[str, object], json.loads(str(arrays["metadata"].item())))
+        metadata.update(versions)
         spec = cast(Spec, metadata["spec"])
         channels = spec["in_channels"]
         cases: list[Float32Array] = []
