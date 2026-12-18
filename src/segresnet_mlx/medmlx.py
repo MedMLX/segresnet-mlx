@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from segresnet_mlx.network import SegResNet
 
 import numpy as np
-from medmlx_core.declarations import EstimateImage, ModelDeclaration
+from medmlx_core.declarations import EstimateImage, ModelDeclaration, physical_extent_mm
 from medmlx_core.errors import (
     InvalidInputError,
     ModelExecutionError,
@@ -164,11 +164,8 @@ def estimate_peak_bytes(
     """Project the three aligned renal phases onto the model's 0.8 mm grid."""
     if len(images) != 3 or arguments.get("weights_path") is not None:
         return None
-    shape, spacing = images[0]["shape"], images[0]["spacing_mm"]
-    if len(shape) != 3 or not spacing or len(spacing) != 3:
-        return None
-    extent = [n * mm for n, mm in zip(shape, spacing, strict=True)]
-    if not all(math.isfinite(x) and 0 < x < 2**31 for x in extent):
+    extent = physical_extent_mm(images[0])
+    if extent is None or any(physical_extent_mm(image) is None for image in images[1:]):
         return None
     # Bound the full field of view before foreground cropping. The default dense
     # path retains six logits and a normalizer alongside the three input phases.
