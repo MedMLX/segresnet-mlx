@@ -16,7 +16,7 @@ Segment kidney tissue, tumors, arteries, veins and ureters in three-phase CT sca
 
 <sub>Three-phase CT from <a href="https://doi.org/10.7937/k9/tcia.2018.oblamn27">CPTAC-CCRCC</a> case C3N-00380 (The Cancer Imaging Archive, CC BY 4.0), segmented on a crop around each kidney. The 3D view smooths surfaces and hides fragments under 0.5 mL and labels more than 20 mm from the kidney.</sub>
 
-[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
+[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Get started with MedMLX](https://medmlx.org/get-started/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
 
 </div>
 
