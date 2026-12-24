@@ -2,7 +2,7 @@
 
 ``medmlx_core`` supplies header correction, ``Orientation``, forward ``Spacing``,
 ``ScaleIntensityRange`` and ``paired-fused`` Metal inverse resampling. This module
-keeps the bundle's ``ConcatImages``, ``Activations(sigmoid=True)`` and
+keeps the bundle's ``Activations(sigmoid=True)`` and
 ``AsDiscrete(threshold=0.5)`` rounding helpers.
 
 Image arrays are channel-first float32 ``(C, *spatial)`` and affines are 4x4 float64
@@ -62,11 +62,6 @@ def spatial_resample(
             record,
         )
     return sample_volume(data, plan, mode="bilinear"), plan.affine, record
-
-
-def concatenate(channels: Sequence[Float32Array]) -> Float32Array:
-    """The renal bundle's ``ConcatImages`` (``np.concatenate`` along channels)."""
-    return np.concatenate(list(channels))
 
 
 def sigmoid(data: Float32Array) -> Float32Array:

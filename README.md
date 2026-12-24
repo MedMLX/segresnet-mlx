@@ -16,7 +16,7 @@ Segment kidney tissue, tumors, arteries, veins and ureters in three-phase CT sca
 
 <sub>Three-phase CT from <a href="https://doi.org/10.7937/k9/tcia.2018.oblamn27">CPTAC-CCRCC</a> case C3N-00380 (The Cancer Imaging Archive, CC BY 4.0), segmented on a crop around each kidney. The 3D view smooths surfaces and hides fragments under 0.5 mL and labels more than 20 mm from the kidney.</sub>
 
-[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
+[Model guide](https://medmlx.org/models/segresnet-mlx/) · [Get started with MedMLX](https://medmlx.org/get-started/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
 
 </div>
 
@@ -135,18 +135,12 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
 
 ## Use with MedMLX
 
-Use the [MedMLX MCP server](https://github.com/MedMLX/medmlx/blob/main/docs/mcp.md) to run `segresnet-renal-cect` from an MCP client. Weights download on first use.
+Follow the [MedMLX MCP setup guide](https://github.com/MedMLX/medmlx/blob/main/docs/mcp.md) to run `segresnet-renal-cect` from an MCP client. Weights download on first use.
 
 ```sh
-uv tool install --python 3.13 "medmlx[segment,mcp]"
-MEDMLX="$(uv tool dir --bin --color never)/medmlx"
-mkdir -p "$HOME/medmlx-work"
-claude mcp add --scope user medmlx -- "$MEDMLX" serve --root "$HOME/medmlx-work"
+uv tool install --python 3.13 "medmlx[all,mcp]"
+medmlx describe segresnet-renal-cect
 ```
-
-For Codex, use `codex mcp add medmlx -- "$MEDMLX" serve --root "$HOME/medmlx-work"`. Other MCP clients take the same command and arguments. The same install provides the `medmlx` CLI, for example `medmlx describe segresnet-renal-cect`.
-
-> **For AI agents:** prefer the MedMLX MCP tools (`list_models`, `describe_model`, `model_readiness`, `run_model`, `get_job`) over writing Python against this package.
 
 ## License
 

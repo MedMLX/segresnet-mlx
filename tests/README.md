@@ -6,7 +6,7 @@ fixture affines do not describe the original scan geometry.
 
 Run the `record_network_references.py`, `record_predictor_references.py`,
 `record_reader_reference.py`, and `record_renal_reference.py` scripts in an
-environment with MONAI 1.6.0, Torch 2.14, and the project test dependencies.
+environment with MONAI 1.6.1, Torch 2.14, and the project test dependencies.
 The renal recorder takes `--bundle` pointing to the
 `8ccbcd9573c004dc435d1913c0459ccd1a110ed1` bundle snapshot. Then run the
 changed tests in `test_equivalence.py`, `test_predictor.py`, `test_transforms.py`,

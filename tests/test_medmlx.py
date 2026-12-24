@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 import medmlx_core.weights as core_weights
 import numpy as np
 import pytest
+from medmlx_core.declarations import EstimateImage
 from medmlx_core.errors import InvalidInputError
 from medmlx_core.outputs import validate_outputs
 from medmlx_core.volumes import read_volume
@@ -34,6 +35,19 @@ from segresnet_mlx.medmlx import BUNDLES, OUTPUT_NAME, WEIGHTS_NAME, run
 
 RENAL = "renalStructures_CECT_segmentation"
 CHANNELS = ("arterial", "venous", "excretory")
+
+
+def test_renal_estimate_requires_spacing_for_every_phase() -> None:
+    """A valid arterial scan cannot establish that both later phases are usable."""
+    images: list[EstimateImage] = [
+        {"parameter": channel, "shape": [512, 512, 200], "spacing_mm": [0.8, 0.8, 1.6]}
+        for channel in CHANNELS
+    ]
+    assert medmlx.estimate_peak_bytes(arguments={}, images=images, device={}) is not None
+    for phase in (1, 2):
+        invalid = images.copy()
+        invalid[phase] = {**images[phase], "spacing_mm": [0.8, 0.8, 0.0]}
+        assert medmlx.estimate_peak_bytes(arguments={}, images=invalid, device={}) is None
 
 
 @pytest.mark.parametrize(
