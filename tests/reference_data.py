@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
-import pytest
 from fixture_contracts import (
     Arrays,
     BundleMetadata,
@@ -45,7 +44,7 @@ def load_fixture(path: Path) -> tuple[Arrays, Metadata]:
         ref_dir = Path(os.environ.get("MEDMLX_TEST_REFERENCES", str(default_dir))).expanduser()
         path = ref_dir / path.name
     if not path.is_file():
-        pytest.skip(f"Missing external upstream fixture (set MEDMLX_TEST_REFERENCES): {path}")
+        raise FileNotFoundError(f"{path} is missing. Record it as described in tests/README.md")
     with np.load(path, allow_pickle=False) as fixture:
         arrays = {key: fixture[key] for key in fixture.files if key != "metadata"}
         metadata = cast(Metadata, json.loads(str(fixture["metadata"])))
