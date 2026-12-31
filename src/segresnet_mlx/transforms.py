@@ -11,14 +11,11 @@ voxel-to-world matrices in mm.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
-from medmlx_core.geometry import to_affine_nd
-from medmlx_core.metal_resample import sample_volume
-from medmlx_core.transforms import resample_plan
+from medmlx_core.metal_resample import bundle_resample
 
 type Float32Array = npt.NDArray[np.float32]
 type Float64Array = npt.NDArray[np.float64]
@@ -38,30 +35,9 @@ def invert_spacing(
     record: Resampling,
 ) -> tuple[Float32Array, Float64Array]:
     """``SpatialResample.inverse``: resample back to the recorded affine and size."""
-    result, new_affine, _ = spatial_resample(data, affine, record.src_affine, record.orig_size)
-    return result, new_affine
-
-
-def spatial_resample(
-    data: Float32Array,
-    src_affine: Float64Array,
-    dst_affine: Float64Array,
-    spatial_size: Sequence[int],
-) -> tuple[Float32Array, Float64Array, Resampling]:
-    """``monai.transforms.spatial.functional.spatial_resample``: trilinear, border, float64."""
-    rank = min(data.ndim - 1, len(src_affine) - 1, 3, len(spatial_size))
-    source = to_affine_nd(rank, src_affine)
-    in_size = tuple(int(size) for size in data.shape[1 : rank + 1])
-    size = tuple(int(value) for value in spatial_size[:rank])
-    record = Resampling(source, in_size)
-    plan = resample_plan(src_affine, dst_affine, in_size, size, arithmetic="paired-fused")
-    if plan is None:
-        return (
-            data.astype(np.float32, copy=False).copy(),
-            np.array(src_affine, dtype=np.float64, copy=True),
-            record,
-        )
-    return sample_volume(data, plan, mode="bilinear"), plan.affine, record
+    return bundle_resample(
+        data, affine, record.src_affine, record.orig_size, arithmetic="paired-fused"
+    )
 
 
 def sigmoid(data: Float32Array) -> Float32Array:

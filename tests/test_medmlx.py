@@ -27,7 +27,7 @@ import pytest
 from medmlx_core.declarations import EstimateImage
 from medmlx_core.errors import InvalidInputError
 from medmlx_core.outputs import validate_outputs
-from medmlx_core.volumes import read_volume
+from medmlx_core.volumes import read_volume, write_volume
 from reference_data import bundle_fixture, mlx_weights, segresnet_spec, write_inputs
 
 from segresnet_mlx import medmlx
@@ -54,6 +54,7 @@ def test_renal_estimate_requires_spacing_for_every_phase() -> None:
     "problem",
     [
         "absent-path",
+        "corrupt-phase",
         "unknown-precision",
         "non-bool",
         "existing-output",
@@ -72,13 +73,13 @@ def test_registered_runners_reject_arguments_before_downloading(
 
     monkeypatch.setattr(core_weights, "weights_dir", download)
     output = tmp_path / "out"
-    image_paths: dict[str, str] = {}
-    for channel in CHANNELS:
-        path = tmp_path / f"{channel}.nii.gz"
-        path.write_bytes(b"read only after the arguments are checked")
-        image_paths[channel] = str(path)
+    image_paths = {channel: str(tmp_path / f"{channel}.nii.gz") for channel in CHANNELS}
+    for path in image_paths.values():
+        write_volume(path, np.zeros((2, 2, 2), dtype=np.float32), np.eye(4), dtype=np.float32)
     arguments: dict[str, object] = {"output_dir": str(output), "image_paths": image_paths}
-    if problem == "absent-path":
+    if problem == "corrupt-phase":
+        Path(image_paths["excretory"]).write_bytes(b"invalid NIfTI")
+    elif problem == "absent-path":
         image_paths[CHANNELS[0]] = str(tmp_path / "absent.nii.gz")
     elif problem == "unknown-precision":
         arguments["precision"] = "fp16"

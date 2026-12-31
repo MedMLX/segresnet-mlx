@@ -257,9 +257,12 @@ def run(
         streaming=streaming,
         scratch_dir=scratch_dir,
     )
-    weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
+    read_seconds = time.perf_counter() - started
+    weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
+    # Keep weight downloads outside the reported loading time.
+    started = time.perf_counter() - read_seconds
     from segresnet_mlx.weights import load_network
 
     network = load_network(weights, spec=config.spec, precision=precision)

@@ -56,7 +56,8 @@ def test_trilinear_rounding_at_float32_midpoint(separable: bool) -> None:
     affine[:3, 3] = grid[::-1] + 0.5
     if not separable:
         affine[0, 1] = 0.125
-    actual, _, _ = transforms.spatial_resample(data, np.eye(4), affine, (1, 1, 1))
+    record = transforms.Resampling(affine, (1, 1, 1))
+    actual, _ = transforms.invert_spacing(data, np.eye(4), record)
     np.testing.assert_array_equal(actual, expected)
 
 

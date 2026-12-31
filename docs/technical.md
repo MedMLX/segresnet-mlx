@@ -8,15 +8,14 @@ each measurement showed. The [README](../README.md) covers usage.
 | [Window stitching](#device-side-window-stitching) | `accumulation="mlx"` gives bit-identical logits and adds a fixed slab of device memory |
 | [Renal runner](#renal-runner-measurements) | Corner reuse cuts the full run from 5.884 to 5.355 s; a single NIfTI read cuts loading by 43.4% |
 | [Staged evaluation](#staged-network-evaluation) | Peak MLX 4.34 → 2.81 GB on the kidney crop, same masks |
-| [MLX buffer cache](#mlx-buffer-cache-during-inference) | The default cache limit is kept; capping it slows the run by 6% to 19% |
+| [MLX buffer cache](#mlx-buffer-cache-during-inference) | The tested caps reduced memory use and increased run time by 6% to 19% |
 
 ## Device-side window stitching
 
 `predict_logits(..., accumulation="mlx")` keeps the padded input, window patches
 and an ROI-depth FP32 score/count slab on Metal and exports completed planes
-only. The default `accumulation="numpy"` blends on the host. The MLX route needs
-`sliding_window_inference(accumulation="mlx")` from `medmlx-core` 0.3.1 or
-later; the package requires `>=0.3.5,<0.4`.
+only. The default `accumulation="numpy"` blends on the host. The MLX route uses
+`sliding_window_inference(accumulation="mlx")` from `medmlx-core`.
 
 The comparison used two 3-channel 96^3 crops of the HCC-TACE-Seg HCC_063
 contrast CT with liver voxels retained, the recorded decoder-network fixture
@@ -129,9 +128,11 @@ before the call.
 
 ## MLX buffer cache during inference
 
-MLX's buffer cache holds most of the runner's memory footprint, but capping it
-slows the run by 6% to 19%, so SegResNet keeps MLX's default cache limit. With
-the cache uncapped, the 8.20 GB process high-water mark included 7.12 GB of
+By default, `medmlx-core` limits MLX's free buffer cache to 512 MiB, 1 GiB or
+2 GiB based on system memory. Set `MEDMLX_MLX_CACHE_LIMIT_MB` to a size in MiB
+to override that limit or to `off` to leave the MLX setting unchanged.
+
+In the uncapped run below, the 8.20 GB process high-water mark included 7.12 GB of
 cached MLX buffers. With the cache disabled the same probe peaked at 4.00 GB.
 
 The uncapped runner was sampled on the HCC_063 crop with the single NIfTI read
