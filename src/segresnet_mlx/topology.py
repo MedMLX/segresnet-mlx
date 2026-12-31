@@ -11,6 +11,9 @@ from typing import Literal
 type Precision = Literal[
     "source-fp32", "fast-fp32", "fast-fp16", "compensated-fp32", "compensated-fp48"
 ]
+PRECISIONS: tuple[Precision, ...] = (
+    "source-fp32", "fast-fp32", "fast-fp16", "compensated-fp32", "compensated-fp48"
+)
 
 
 @dataclass(frozen=True, slots=True)

@@ -18,7 +18,8 @@ from medmlx_core.nax_conv import (
     PackedWeightCache,
     nax_available,
     nax_conv3d,
-    nax_conv3d_beneficial,
+    nax_conv3d_suitable,
+    try_nax_conv3d,
 )
 from medmlx_core.ops import conv3d_ncdhw, conv_transpose3d_ncdhw, upsample_trilinear_ncdhw
 from medmlx_core.precision import Float32Operators
@@ -73,7 +74,6 @@ class SegResNet:
         self._fp16_weights: dict[str, Array] = {}
         self._1x1_weights: dict[tuple[str, bool], Array] = {}
         self._direct_weights: dict[tuple[str, bool], Array] = {}
-        self._zero_biases: dict[int, Array] = {}
         # Both convolution and normalization accumulation order affect sparse
         # released-checkpoint logits; correcting only one leaves amplified drift.
         if precision in ("source-fp32", "fast-fp32", "fast-fp16"):
@@ -205,13 +205,6 @@ class SegResNet:
             mx=self._mx,
         )
 
-    def _zero_bias(self, channels: int) -> Array:
-        bias = self._zero_biases.get(channels)
-        if bias is None:
-            bias = self._mx.zeros((channels,), dtype=self._mx.float32)
-            self._zero_biases[channels] = bias
-        return bias
-
     def _nax_conv(
         self,
         values: Array,
@@ -222,27 +215,11 @@ class SegResNet:
         residual: Array | None = None,
     ) -> Array:
         weight = self._weights[f"{prefix}.weight"]
-        bias = self._zero_bias(int(weight.shape[0]))
-        if self._fast_fp16:
-            x_in = self._as_fp16(values)
-            packed = self._packed_cache.get(
-                weight, layout="ncdhw", dtype=self._mx.float16, mx=self._mx
-            )
-            return nax_conv3d(
-                x_in,
-                packed,
-                bias,
-                layout="ncdhw",
-                affine=affine,
-                activation=activation,
-                residual=residual,
-                mx=self._mx,
-            )
-        packed = self._packed_cache.get(weight, layout="ncdhw", mx=self._mx)
+        x_in = self._as_fp16(values) if self._fast_fp16 else values
         return nax_conv3d(
-            values,
-            packed,
-            bias,
+            x_in,
+            self._packed_cache.get(weight, layout="ncdhw", dtype=x_in.dtype, mx=self._mx),
+            self._mx.zeros((int(weight.shape[0]),), dtype=self._mx.float32),
             layout="ncdhw",
             affine=affine,
             activation=activation,
@@ -254,11 +231,8 @@ class SegResNet:
         """Pre-activation residual block: (norm, ReLU, 3x3x3 conv) twice, plus the input."""
         if self._use_nax:
             x_in = self._as_fp16(values) if self._fast_fp16 else values
-            channels = int(x_in.shape[1])
-            spatial = (int(x_in.shape[2]), int(x_in.shape[3]), int(x_in.shape[4]))
-            dtype_bits = 16 if self._fast_fp16 else 32
-            if native_group_norm_eligible(x_in, self.spec.num_groups) and nax_conv3d_beneficial(
-                spatial, channels, channels, fused=True, dtype_bits=dtype_bits
+            if native_group_norm_eligible(x_in, self.spec.num_groups) and nax_conv3d_suitable(
+                x_in, self._weights[f"{prefix}.conv1.conv.weight"], fused=True, mx=self._mx
             ):
                 values_contig = self._mx.contiguous(x_in)
                 affine1 = group_norm_affine(
@@ -354,13 +328,11 @@ class SegResNet:
         weight = self._weights[weight_key]
         bias_array = self._weights.get(bias_key) if bias else None
         if self._is_fast and weight.ndim == 5:
-            spatial = (int(values.shape[2]), int(values.shape[3]), int(values.shape[4]))
             c_in, c_out = int(weight.shape[1]), int(weight.shape[0])
             kernel = (int(weight.shape[2]), int(weight.shape[3]), int(weight.shape[4]))
             use_fp16 = self._fast_fp16 if fp16 is None else fp16
-            dtype_bits = 16 if use_fp16 else 32
+            x_in = self._as_fp16(values) if use_fp16 else values
             if kernel == (1, 1, 1) and padding == 0 and stride == 1:
-                x_in = self._as_fp16(values) if use_fp16 else values
                 w_2d = self._weight_1x1(weight_key, c_out, c_in, fp16=use_fp16)
                 batch, _, depth, height, width = (int(s) for s in x_in.shape)
                 flat = self._mx.reshape(x_in, (batch, c_in, depth * height * width))
@@ -381,36 +353,20 @@ class SegResNet:
                 return small_channel_conv3d(
                     values, weight, bias_array, layout="ncdhw", mx=self._mx
                 )
-            if (
-                self._use_nax
-                and padding == 1
-                and kernel == (3, 3, 3)
-                and (
-                    stride == 2
-                    or (
-                        stride == 1
-                        and nax_conv3d_beneficial(
-                            spatial, c_in, c_out, fused=False, dtype_bits=dtype_bits
-                        )
-                    )
-                )
-            ):
-                x_in = self._as_fp16(values) if use_fp16 else values
-                packed = self._packed_cache.get(
-                    weight,
-                    layout="ncdhw",
-                    dtype=self._mx.float16 if use_fp16 else None,
-                    mx=self._mx,
-                )
-                return nax_conv3d(
+            if self._use_nax and padding == 1:
+                # ``fused`` is what lets a stride-2 convolution run on NAX. This network
+                # sends its unfused ones there too.
+                out = try_nax_conv3d(
                     self._mx.contiguous(x_in),
-                    packed,
-                    self._zero_bias(c_out) if bias_array is None else bias_array,
-                    layout="ncdhw",
+                    weight,
+                    bias_array,
+                    cache=self._packed_cache,
                     stride=stride,
+                    fused=stride == 2,
                     mx=self._mx,
                 )
-            x_in = self._as_fp16(values) if use_fp16 else values
+                if out is not None:
+                    return out
             w_in = self._weight(weight_key, fp16=use_fp16)
             b_in = self._weight(bias_key, fp16=use_fp16) if bias_array is not None else None
             if (

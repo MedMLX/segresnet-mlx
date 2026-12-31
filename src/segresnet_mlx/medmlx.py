@@ -28,7 +28,9 @@ from medmlx_core.errors import (
 )
 from medmlx_core.files import PathLike, input_channels, output_targets, publish
 from medmlx_core.geometry import affine_to_spacing
+from medmlx_core.loaded_model import LoadedModel
 from medmlx_core.outputs import artifact
+from medmlx_core.precision_tiers import parse_precision
 from medmlx_core.runtime import import_mlx
 from medmlx_core.transforms import (
     axis_codes,
@@ -40,7 +42,7 @@ from medmlx_core.volumes import read_monai_volume, write_volume
 from medmlx_core.weights import weights_file, weights_revision
 
 from segresnet_mlx import transforms
-from segresnet_mlx.topology import Precision, SegResNetSpec
+from segresnet_mlx.topology import PRECISIONS, Precision, SegResNetSpec
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +178,7 @@ def estimate_peak_bytes(
 
 def validate_arguments(*, precision: Precision, streaming: object, **_: object) -> None:
     """Validate inference options before opening the three contrast phases."""
-    _check_precision(precision)
+    parse_precision(precision, PRECISIONS)
     if type(streaming) is not bool:
         raise InvalidInputError("streaming must be true or false")
 
@@ -267,7 +269,7 @@ def run(
     )
 
 
-class SegResNetModel:
+class SegResNetModel(LoadedModel["SegResNet"]):
     """One loaded renal SegResNet reused for serial three-phase CTs until :meth:`close`.
 
     Weight admission and network construction happen once, for one ``precision``;
@@ -278,19 +280,21 @@ class SegResNetModel:
     phases only.
     """
 
+    label = "SegResNet model"
+
     def __init__(
         self, *, weights_path: PathLike | None = None, precision: Precision = "source-fp32"
     ) -> None:
         """Admit and load the checkpoint, raising like :func:`run`."""
-        _check_precision(precision)
-        self._mx = import_mlx()
+        parse_precision(precision, PRECISIONS)
+        mx = import_mlx()
         weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
         from segresnet_mlx.weights import load_network
 
         self._precision: Precision = precision
         self._revision = weights_revision(weights.parent)
-        self._network: SegResNet | None = load_network(
-            weights, spec=BUNDLES[RENAL].spec, precision=precision
+        super().__init__(
+            load_network(weights, spec=BUNDLES[RENAL].spec, precision=precision), mx
         )
 
     def run(
@@ -307,9 +311,7 @@ class SegResNetModel:
         Raises:
             RuntimeError: The model is closed.
         """
-        network = self._network
-        if network is None:
-            raise RuntimeError("SegResNet model is closed")
+        network = self.network
         config = BUNDLES[RENAL]
         sources, mask_path = _check_arguments(
             config,
@@ -332,19 +334,6 @@ class SegResNetModel:
             # Return this case's freed buffers so the next case starts from the
             # resident weights alone, as a one-shot run in a new process would.
             self._mx.clear_cache()
-
-    def close(self) -> None:
-        """Release the network; later :meth:`run` calls raise ``RuntimeError``."""
-        self._network = None
-        self._mx.clear_cache()
-
-    def __enter__(self) -> SegResNetModel:
-        """Return this model for a ``with`` block that closes it on exit."""
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        """Close the model."""
-        self.close()
 
 
 def load_model(
@@ -469,7 +458,7 @@ def _check_arguments(
 
     Returns the input files by channel, in network order, and the mask path.
     """
-    _check_precision(precision)
+    parse_precision(precision, PRECISIONS)
     sources = input_channels(image_paths, config.channels)
     if not isinstance(cast(object, streaming), bool):
         raise InvalidInputError("streaming must be true or false")
@@ -479,18 +468,6 @@ def _check_arguments(
         output_dir, {"mask": OUTPUT_NAME}, overwrite=overwrite, inputs=sources.values()
     )
     return sources, targets["mask"]
-
-
-def _check_precision(precision: Precision) -> None:
-    """Reject a precision the renal SegResNet does not implement."""
-    if precision not in {
-        "source-fp32",
-        "fast-fp32",
-        "fast-fp16",
-        "compensated-fp32",
-        "compensated-fp48",
-    }:
-        raise InvalidInputError(f"Unknown SegResNet precision {precision!r}")
 
 
 def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInverse]:
