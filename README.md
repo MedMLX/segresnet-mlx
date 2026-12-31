@@ -127,11 +127,13 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
 ```
 
 - `forward_patch` needs spatial sizes divisible by `2 ** len(spec.blocks_up)`.
-- `predict_logits` takes preprocessed arrays of any size and stitches the bundle's
-  sliding windows. Neither normalizes intensities, applies activations or maps labels.
+- `predict_logits` stitches sliding windows over preprocessed volumes of any spatial
+  size. For the renal bundle, stack arterial, venous and excretory CT in that order
+  on a common 0.8 mm LPS grid. Clip each phase to −1000 through 1000 HU and
+  scale to `[0, 1]` before calling either function. Both return raw logits.
 - `load_network` checks tensor names, shapes and finite float32 values against
   `required_shapes(spec)` and raises `AssetNotReadyError` on a mismatch.
-- `BundlePredictor` and `predict_logits` run sliding-window inference over preprocessed volumes.
+- `BundlePredictor` also runs sliding-window inference over preprocessed volumes.
 
 ## Use with MedMLX
 
