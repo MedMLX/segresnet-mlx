@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import permutations, product
 from pathlib import Path
 from typing import cast
 
@@ -140,3 +141,33 @@ def test_loader_uses_the_upstream_nibabel_affine(tmp_path: Path, forms: str) -> 
     assert np.array_equal(volume.affine, arrays[f"{forms}::affine"])
     assert np.array_equal(volume.data, arrays[f"{forms}::data"])
     assert path.read_bytes() == original
+
+
+def test_phases_and_labels_keep_their_voxels_at_45_degrees_of_obliquity() -> None:
+    """Two voxel axes are equally close to L, so rounding picks each phase's axis codes."""
+    turn, tilt = np.deg2rad(45), np.deg2rad(20)
+    directions = np.array(
+        [[np.cos(turn), -np.sin(turn), 0], [np.sin(turn), np.cos(turn), 0], [0, 0, 1]]
+    ) @ np.array([[1, 0, 0], [0, np.cos(tilt), -np.sin(tilt)], [0, np.sin(tilt), np.cos(tilt)]])
+    source = np.random.default_rng(3).integers(0, 6, (3, 4, 5)).astype(np.float32)
+    data = np.float32(-1000) + source * np.float32(400)
+    for order in permutations(range(3)):
+        for signs in product((1.0, -1.0), repeat=3):
+            affine = np.eye(4)
+            affine[:3, :3] = directions[:, order] * signs * 0.8
+            affine[:3, 3] = (-50.0, 30.0, -700.0)
+            # A qform and an sform of one grid differ by about this much once stored.
+            turned = affine.copy()
+            turned[:3, :3] += np.sign(affine[:3, :3]) * [[1e-7], [-1e-7], [0]]
+            volumes = [
+                medmlx.Volume(Path("phase.nii.gz"), (3, 4, 5), grid, data)
+                for grid in (affine, turned, 2 * affine - turned)
+            ]
+            image, inverse = medmlx.preprocess_renal(volumes)
+            case = f"{order} {signs}"
+            np.testing.assert_array_equal(image[0, 1], image[0, 0], err_msg=case)
+            np.testing.assert_array_equal(image[0, 2], image[0, 0], err_msg=case)
+            classes = np.arange(6)[:, None, None, None]
+            logits = np.where(classes == np.rint(image[0, :1] * 5), np.float32(4), np.float32(-4))
+            for restore in (medmlx.postprocess_renal, medmlx.postprocess_streaming):
+                np.testing.assert_array_equal(restore(logits, inverse), source, err_msg=case)

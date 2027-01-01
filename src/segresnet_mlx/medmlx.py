@@ -27,7 +27,6 @@ from medmlx_core.errors import (
     ModelExecutionError,
 )
 from medmlx_core.files import PathLike, input_channels, output_targets, publish
-from medmlx_core.geometry import affine_to_spacing
 from medmlx_core.loaded_model import LoadedModel
 from medmlx_core.outputs import artifact
 from medmlx_core.precision_tiers import parse_precision
@@ -151,7 +150,7 @@ class SpatialInverse:
 
     ``affine`` is the voxel-to-world matrix of the preprocessed grid that the network
     sees (after reorientation and resampling). ``orientation`` holds the axis codes
-    of the source affine, which ``Orientation.inverse`` reorients back to.
+    of the source affine, which the labels are reoriented back to.
     """
 
     orientation: str
@@ -476,43 +475,25 @@ def _check_arguments(
 def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInverse]:
     """The renal bundle's ``preprocessing`` from ``EnsureChannelFirstd`` onward.
 
-    Each phase is reoriented to LPS and resampled to 0.8 mm. A later phase reuses
-    the first phase's output shape when its oriented grid matches (as ``Spacingd``
-    does across keys). Each phase is scaled from [-1000, 1000] HU to [0, 1]
-    and clipped before the channels are concatenated. Returns the
-    ``(1, 3, *spatial)`` float32 network input, with spatial axes in (L, P, S)
-    order, and the arterial key's inverse record.
+    The phases share the first phase's grid (see :func:`load_inputs`), so each one is
+    reoriented to LPS by the same axis moves and resampled to the same 0.8 mm grid.
+    Each phase is scaled from [-1000, 1000] HU to [0, 1] and clipped before the channels
+    are concatenated. Returns the ``(1, 3, *spatial)`` float32 network input, with
+    spatial axes in (L, P, S) order, and the inverse record.
     """
     channels: Float32Array | None = None
     record: SpatialInverse | None = None
-    first_shape: tuple[int, ...] | None = None
-    first_pixdim: Float64Array | None = None
-    output_shape: tuple[int, ...] | None = None
     for index, volume in enumerate(volumes):
-        oriented, affine = orient(volume.data[None], volume.affine, "LPS")
-        pixdim = affine_to_spacing(affine, 3)
-        if first_shape is None or first_pixdim is None:
-            first_shape, first_pixdim = oriented.shape[1:], pixdim
-            should_match = False
-        else:
-            should_match = first_shape == oriented.shape[1:] and np.allclose(
-                first_pixdim, pixdim, atol=1e-3
-            )
-        resampled, resampled_affine = spacing(
-            oriented,
-            affine,
-            _RENAL_SPACING,
-            spatial_size=output_shape if should_match else None,
-            backend="metal",
-        )
+        # Rounding decides a voxel axis's world direction at 45 degrees of obliquity. Reading
+        # it from each phase's own affine could turn phases of one grid in different ways.
+        oriented, affine = orient(volume.data[None], volumes[0].affine, "LPS")
+        resampled, resampled_affine = spacing(oriented, affine, _RENAL_SPACING, backend="metal")
         if channels is None:
-            output_shape = resampled.shape[1:]
-            channels = np.empty((len(volumes), *output_shape), dtype=np.float32)
-        elif resampled.shape[1:] != output_shape:
-            raise ValueError("Renal phases must share a resampled grid")
-        if record is None:
+            channels = np.empty((len(volumes), *resampled.shape[1:]), dtype=np.float32)
             resampling = transforms.Resampling(affine, oriented.shape[1:])
             record = SpatialInverse(axis_codes(volume.affine), resampling, resampled_affine)
+        elif resampled.shape[1:] != channels.shape[1:]:
+            raise ValueError("Renal phases must share a resampled grid")
         # Fill the final tensor one phase at a time to avoid a full concatenation.
         channels[index] = scale_intensity_range(resampled[0], -1000, 1000, 0.0, 1.0)
         del resampled, oriented
@@ -531,8 +512,10 @@ def _invert_and_threshold(
     logits: Float32Array, inverse: SpatialInverse
 ) -> np.ndarray[tuple[int, ...], np.dtype[np.bool_]]:
     """Invert spatial resampling and orientation on foreground logits, then threshold sigmoid."""
-    values, affine = transforms.invert_spacing(logits, inverse.affine, inverse.resampling)
-    values, _ = orient(values, affine, inverse.orientation)
+    values, _ = transforms.invert_spacing(logits, inverse.affine, inverse.resampling)
+    # Undo the recorded axis moves from an exact LPS grid. At 45 degrees of obliquity
+    # rounding could give the oriented affine other axis codes than the scan had.
+    values, _ = orient(values, np.diag([-1.0, -1.0, 1.0, 1.0]), inverse.orientation)
     # Preserve float32 sigmoid rounding at the threshold, including near-negative logits.
     return transforms.sigmoid_threshold_mask(values)
 
