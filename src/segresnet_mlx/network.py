@@ -379,7 +379,7 @@ class SegResNet:
                 if direct_w is None:
                     direct_w = self._mx.contiguous(self._mx.transpose(w_in, (2, 3, 4, 1, 0)))
                     self._direct_weights[cache_key] = direct_w
-                return direct_conv(x_in, direct_w, self._mx, transposed=True)
+                return direct_conv(x_in, direct_w, self._mx)
             return conv3d_ncdhw(x_in, w_in, b_in, padding=padding, stride=stride, mx=self._mx)
         x_in = values if values.dtype == self._mx.float32 else values.astype(self._mx.float32)
         return self._operators.conv(

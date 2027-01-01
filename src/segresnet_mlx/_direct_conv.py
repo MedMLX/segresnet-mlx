@@ -116,14 +116,11 @@ def _kernel(mx: MlxRuntime) -> MetalKernel:
     )
 
 
-def direct_conv(
-    x: Array, weight: Array, mx: MlxRuntime, *, transposed: bool = False
-) -> Array:
-    """Compute a bias-free, stride-one 3³ convolution with one voxel of zero padding."""
+def direct_conv(x: Array, packed_weight: Array, mx: MlxRuntime) -> Array:
+    """Compute a bias-free, stride-one 3³ convolution with pre-transposed weights."""
     batch, channels, depth, height, width = x.shape
     fragments = 4 if width % 32 == 0 else 3
     strips = batch * depth * height * width // (8 * fragments)
-    packed_weight = weight if transposed else mx.transpose(weight, (2, 3, 4, 1, 0))
     return _kernel(mx)(
         inputs=[x, packed_weight],
         template=[

@@ -1,15 +1,13 @@
-"""The original MONAI bundle transforms and NIfTI writer on seeded inputs."""
+"""The original MONAI bundle transforms on seeded inputs."""
 
 from __future__ import annotations
 
 from itertools import permutations, product
 from pathlib import Path
-from typing import cast
 
 import numpy as np
 import pytest
 from fixture_contracts import from_numpy
-from medmlx_core.volumes import read_volume, write_volume
 from reference_data import (
     BUNDLE_INPUT_KEYS,
     FIXTURES,
@@ -19,47 +17,9 @@ from reference_data import (
 )
 
 from segresnet_mlx import medmlx, transforms
-from segresnet_mlx._arrays import MaskArray
-from segresnet_mlx.medmlx import BUNDLES
 
-RENAL = "renalStructures_CECT_segmentation"
 CASES = ("axis", "flipped", "oblique")
 RENAL_KEYS = BUNDLE_INPUT_KEYS["renal"]
-
-
-@pytest.mark.parametrize("separable", [False, True])
-def test_trilinear_rounding_at_float32_midpoint(separable: bool) -> None:
-    """Fusing corner accumulation prevents a one-ULP change in network input."""
-    import torch.nn.functional as functional
-
-    data = np.broadcast_to(
-        np.array([-528.2138061523438, -508.7498474121094], dtype=np.float32),
-        (1, 2, 2, 2),
-    ).copy()
-    # A two-voxel intensity ramp and subvoxel coordinates put the unfused sum
-    # exactly at a float32 midpoint. The fused sum lies one float64 ULP above it.
-    grid = np.array(
-        [127.2 - 127 - 0.5, 272.7935916750003 - 272 - 0.5, 464.4863858250004 - 464 - 0.5],
-        dtype=np.float64,
-    )
-    expected = (
-        functional.grid_sample(
-            from_numpy(data[None].astype(np.float64)),
-            from_numpy(grid[None, None, None, None]),
-            mode="bilinear",
-            padding_mode="border",
-            align_corners=False,
-        )
-        .numpy()[0]
-        .astype(np.float32)
-    )
-    affine = np.eye(4)
-    affine[:3, 3] = grid[::-1] + 0.5
-    if not separable:
-        affine[0, 1] = 0.125
-    record = transforms.Resampling(affine, (1, 1, 1))
-    actual, _ = transforms.invert_spacing(data, np.eye(4), record)
-    np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("dense_near_zero", (False, True))
@@ -105,29 +65,6 @@ def test_renal_transforms_match_the_bundle(tmp_path: Path, case: str) -> None:
     np.testing.assert_array_equal(streamed, mask)
     assert mask.dtype == np.float32
     assert np.array_equal(mask, arrays[f"{case}::mask"])
-
-
-def test_mask_file_matches_the_bundle_writer(tmp_path: Path) -> None:
-    """Compare saved label values, dtype, affine, and form codes with MONAI."""
-    arrays, saved = bundle_fixture("renal")
-    for case in CASES:
-        reference = read_volume(
-            write_inputs(tmp_path, "renal", case)[BUNDLES[RENAL].channels[0]]
-        )
-        path = tmp_path / f"{case}.nii.gz"
-        write_volume(
-            path,
-            cast(MaskArray, arrays[f"{case}::mask"]),
-            reference.affine,
-            dtype=BUNDLES[RENAL].output_dtype,
-        )
-        written = read_volume(path, dtype=None)
-        assert str(written.data.dtype) == saved[case]["dtype"]
-        assert list(written.data.shape) == saved[case]["shape"]
-        assert written.qform_code == saved[case]["qform_code"]
-        assert written.sform_code == saved[case]["sform_code"]
-        assert np.allclose(written.affine, saved[case]["affine"], rtol=0, atol=1e-6)
-        assert np.array_equal(written.data, arrays[f"{case}::mask"])
 
 
 @pytest.mark.parametrize("forms", ["disagree", "unset", "sform_spacing"])

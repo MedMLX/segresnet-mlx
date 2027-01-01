@@ -9,8 +9,6 @@ from medmlx_core.outputs import RunResult as _RunResult
 
 from segresnet_mlx.topology import Precision
 
-type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
-
 
 class InfererConfig(TypedDict):
     roi_size: Sequence[int]

@@ -11,10 +11,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from fixture_contracts import from_numpy
+from fixture_contracts import as_numpy, from_numpy
 from real_ct import renal_input
 
-from segresnet_mlx._arrays import as_numpy
 from segresnet_mlx.topology import Precision, SegResNetSpec
 from segresnet_mlx.weights import load_network
 
