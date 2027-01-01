@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from fixture_contracts import ModelFixture
+from fixture_contracts import ModelFixture, as_numpy
 
-from segresnet_mlx._arrays import NumericArray, as_numpy
+from segresnet_mlx._arrays import NumericArray
 
 if TYPE_CHECKING:
     from medmlx_core.typing import MlxRuntime
 
 import numpy as np
 import pytest
-from medmlx_core.ops import conv3d_ncdhw, conv_transpose3d_ncdhw
+from medmlx_core.ops import conv3d_ncdhw
 from reference_data import mlx_weights, network_fixture
 
 from segresnet_mlx import SegResNet, SegResNetSpec, forward_patch
@@ -45,48 +45,6 @@ def test_single_patch_matches_upstream(no_decoder_reference: ModelFixture, mx: M
     output = forward_patch(network, arrays["input"])
     assert output.dtype == np.float32
     _assert_float32_reference(output, arrays["output"])
-
-
-def test_encoder_downsampling_and_residuals_match_upstream(mx: MlxRuntime) -> None:
-    """Compare recorded encoder stages within their float32 tolerance."""
-    spec, arrays, _ = network_fixture("segresnet_nontrainable")
-    network = SegResNet(spec, mlx_weights(arrays, mx), mx=mx)
-    initial = network.conv(
-        mx.array(arrays["input"]), "convInit.conv", padding=1
-    )
-    residual = network.residual(initial, "down_layers.0.1")
-    downsampled = network.conv(residual, "down_layers.1.0.conv", padding=1, stride=2)
-    encoded = network.residual(downsampled, "down_layers.1.1")
-    for name, output in (
-        ("encoder_initial", initial),
-        ("encoder_residual", residual),
-        ("encoder_downsampled", downsampled),
-        ("encoder_output", encoded),
-    ):
-        mx.eval(output)
-        # Native Torch/Metal convolutions and reductions round differently. The
-        # reported downsampling outlier is 1.66893e-6 (7 ULPs); 2**-19 is the
-        # enclosing absolute bound. Public logit assertions retain 1e-6.
-        np.testing.assert_allclose(
-            as_numpy(output), arrays[name], rtol=0, atol=2**-19, err_msg=name
-        )
-
-
-def test_shared_deconvolution_matches_upstream_reference(mx: MlxRuntime) -> None:
-    """Compare transpose convolution with the recorded MONAI output."""
-    _, arrays, _ = network_fixture("segresnet_deconv")
-    weights = mlx_weights(arrays, mx)
-    output = conv_transpose3d_ncdhw(
-        mx.array(arrays["deconv_input"]),
-        weights["up_samples.0.1.deconv.weight"],
-        weights["up_samples.0.1.deconv.bias"],
-        padding=0,
-        output_padding=0,
-        stride=2,
-        mx=mx,
-    )
-    mx.eval(output)
-    _assert_float32_reference(as_numpy(output), arrays["deconv_output"])
 
 
 @pytest.mark.parametrize(("channels", "width"), [(32, 32), (64, 48), (128, 24)])

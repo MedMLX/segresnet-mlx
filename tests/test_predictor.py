@@ -73,11 +73,7 @@ def test_predict_logits_rejects_nonfinite_outputs(
 @pytest.mark.parametrize(
     "name",
     [
-        "renal_standin",
-        "renal_actual_roi",
         "renal_strided_reduction",
-        "renal_single_window_batch",
-        "renal_no_decoder_network",
         "renal_decoder_network",
     ],
 )

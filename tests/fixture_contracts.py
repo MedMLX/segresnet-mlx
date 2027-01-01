@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from typing import NotRequired, Protocol, TypedDict, cast
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
+import numpy as np
 import torch
 from medmlx_core.typing import HostArray
 
 from segresnet_mlx._arrays import NumericArray
 from segresnet_mlx._records import InfererConfig
 from segresnet_mlx.topology import SegResNetSpec
+
+if TYPE_CHECKING:
+    from segresnet_mlx._types import Array
 
 type Arrays = dict[str, HostArray]
 type NumericArrays = dict[str, NumericArray]
@@ -90,3 +95,4 @@ class TorchArrays(Protocol):
 
 
 from_numpy = cast(TorchArrays, torch).from_numpy
+as_numpy = cast("Callable[[Array], NumericArray]", np.array)
