@@ -7,14 +7,14 @@ Segment kidney tissue, tumors, arteries, veins and ureters in three-phase CT sca
 [![PyPI](https://img.shields.io/pypi/v/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
 [![Python](https://img.shields.io/pypi/pyversions/segresnet-mlx)](https://pypi.org/project/segresnet-mlx/)
 [![Downloads](https://raw.githubusercontent.com/MedMLX/.github/badges/segresnet-mlx.svg)](https://github.com/MedMLX/.github/blob/badges/README.md)
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.1/LICENSE)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.2/LICENSE)
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-MLX-black?logo=apple)](https://github.com/ml-explore/mlx)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97_Hugging_Face-weights-yellow)](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx)
 [![MedMLX](https://img.shields.io/badge/MedMLX-A51C30)](https://github.com/MedMLX/medmlx)
 
 <a href="https://medmlx.org/models/segresnet-mlx/"><img src="https://raw.githubusercontent.com/MedMLX/segresnet-mlx/main/docs/example.png" alt="Venous-phase CT of a left kidney with a renal tumor, the predicted renal labels on that slice, and a 3D view of the predicted kidney, tumor, vessels and collecting system" width="100%"></a>
 
-<sub>Three-phase CT from <a href="https://doi.org/10.7937/k9/tcia.2018.oblamn27">CPTAC-CCRCC</a> case C3N-00380 (The Cancer Imaging Archive, CC BY 4.0), segmented on a crop around each kidney. The 3D view smooths surfaces and hides fragments under 0.5 mL and labels more than 20 mm from the kidney.</sub>
+<sub>Three-phase CT from <a href="https://doi.org/10.7937/k9/tcia.2018.oblamn27">CPTAC-CCRCC</a> case C3N-00380 (The Cancer Imaging Archive, CC BY 4.0), segmented on a crop around the left kidney. The 3D view smooths surfaces and hides fragments under 0.5 mL and labels more than 20 mm from the kidney.</sub>
 
 [Model guide](https://medmlx.org/models/segresnet-mlx/) · [Get started with MedMLX](https://medmlx.org/get-started/) · [Weights](https://huggingface.co/MedMLX/segresnet-renal-cect-mlx) · [Original model](https://github.com/Project-MONAI/model-zoo/tree/dev/models/renalStructures_CECT_segmentation)
 
@@ -30,10 +30,13 @@ Segment kidney tissue, tumors, arteries, veins and ureters in three-phase CT sca
 
 ## Install
 
+Use Python 3.13 or 3.14 on an Apple Silicon Mac with Metal. In a fresh project folder,
+create a virtual environment with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
 ```bash
 uv venv --python 3.13
 source .venv/bin/activate
-uv pip install "segresnet-mlx>=0.7.1"
+uv pip install "segresnet-mlx>=0.7.2"
 ```
 
 ## Run
@@ -139,11 +142,23 @@ volume_logits = predict_logits(patch, config, network=network)  # stitched slidi
 
 Follow the [MedMLX MCP setup guide](https://github.com/MedMLX/medmlx/blob/main/docs/mcp.md) to run `segresnet-renal-cect` from an MCP client. Weights download on first use.
 
+For the CLI and MCP server, install the `segment` group in an isolated tool
+environment. Skip the install if you already have `medmlx[all,mcp]`.
+
 ```sh
-uv tool install --python 3.13 "medmlx[all,mcp]"
+uv tool install --python 3.13 "medmlx[segment,mcp]>=0.18.0"
+medmlx doctor segresnet-renal-cect
 medmlx describe segresnet-renal-cect
+```
+
+Keep the three phase names exactly as shown. Inspect the renal labels in `outputs/cli-renal/mask.nii.gz`.
+
+```sh
+medmlx run segresnet-renal-cect \
+  'image_paths:={"arterial":"arterial.nii.gz","venous":"venous.nii.gz","excretory":"excretory.nii.gz"}' \
+  output_dir=outputs/cli-renal
 ```
 
 ## License
 
-[Apache-2.0](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.1/LICENSE). See [third-party notices](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.1/THIRD_PARTY_NOTICES.md). Model weights retain their publisher terms.
+[Apache-2.0](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.2/LICENSE). See [third-party notices](https://github.com/MedMLX/segresnet-mlx/blob/v0.7.2/THIRD_PARTY_NOTICES.md). Model weights retain their publisher terms.

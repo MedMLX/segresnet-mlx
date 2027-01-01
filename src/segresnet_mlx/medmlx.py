@@ -27,8 +27,9 @@ from medmlx_core.errors import (
     ModelExecutionError,
 )
 from medmlx_core.files import PathLike, input_channels, output_targets, publish
-from medmlx_core.geometry import affine_to_spacing
+from medmlx_core.loaded_model import LoadedModel
 from medmlx_core.outputs import artifact
+from medmlx_core.precision_tiers import parse_precision
 from medmlx_core.runtime import import_mlx
 from medmlx_core.transforms import (
     axis_codes,
@@ -40,7 +41,7 @@ from medmlx_core.volumes import read_monai_volume, write_volume
 from medmlx_core.weights import weights_file, weights_revision
 
 from segresnet_mlx import transforms
-from segresnet_mlx.topology import Precision, SegResNetSpec
+from segresnet_mlx.topology import PRECISIONS, Precision, SegResNetSpec
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,7 +150,7 @@ class SpatialInverse:
 
     ``affine`` is the voxel-to-world matrix of the preprocessed grid that the network
     sees (after reorientation and resampling). ``orientation`` holds the axis codes
-    of the source affine, which ``Orientation.inverse`` reorients back to.
+    of the source affine, which the labels are reoriented back to.
     """
 
     orientation: str
@@ -176,7 +177,7 @@ def estimate_peak_bytes(
 
 def validate_arguments(*, precision: Precision, streaming: object, **_: object) -> None:
     """Validate inference options before opening the three contrast phases."""
-    _check_precision(precision)
+    parse_precision(precision, PRECISIONS)
     if type(streaming) is not bool:
         raise InvalidInputError("streaming must be true or false")
 
@@ -255,9 +256,12 @@ def run(
         streaming=streaming,
         scratch_dir=scratch_dir,
     )
-    weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
     started = time.perf_counter()
     volumes = load_inputs(list(sources.items()))
+    read_seconds = time.perf_counter() - started
+    weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
+    # Keep weight downloads outside the reported loading time.
+    started = time.perf_counter() - read_seconds
     from segresnet_mlx.weights import load_network
 
     network = load_network(weights, spec=config.spec, precision=precision)
@@ -267,7 +271,7 @@ def run(
     )
 
 
-class SegResNetModel:
+class SegResNetModel(LoadedModel["SegResNet"]):
     """One loaded renal SegResNet reused for serial three-phase CTs until :meth:`close`.
 
     Weight admission and network construction happen once, for one ``precision``;
@@ -278,19 +282,21 @@ class SegResNetModel:
     phases only.
     """
 
+    label = "SegResNet model"
+
     def __init__(
         self, *, weights_path: PathLike | None = None, precision: Precision = "source-fp32"
     ) -> None:
         """Admit and load the checkpoint, raising like :func:`run`."""
-        _check_precision(precision)
-        self._mx = import_mlx()
+        parse_precision(precision, PRECISIONS)
+        mx = import_mlx()
         weights = weights_file(MODEL_ID, weights_path, WEIGHTS_NAME)
         from segresnet_mlx.weights import load_network
 
         self._precision: Precision = precision
         self._revision = weights_revision(weights.parent)
-        self._network: SegResNet | None = load_network(
-            weights, spec=BUNDLES[RENAL].spec, precision=precision
+        super().__init__(
+            load_network(weights, spec=BUNDLES[RENAL].spec, precision=precision), mx
         )
 
     def run(
@@ -307,9 +313,7 @@ class SegResNetModel:
         Raises:
             RuntimeError: The model is closed.
         """
-        network = self._network
-        if network is None:
-            raise RuntimeError("SegResNet model is closed")
+        network = self.network
         config = BUNDLES[RENAL]
         sources, mask_path = _check_arguments(
             config,
@@ -332,19 +336,6 @@ class SegResNetModel:
             # Return this case's freed buffers so the next case starts from the
             # resident weights alone, as a one-shot run in a new process would.
             self._mx.clear_cache()
-
-    def close(self) -> None:
-        """Release the network; later :meth:`run` calls raise ``RuntimeError``."""
-        self._network = None
-        self._mx.clear_cache()
-
-    def __enter__(self) -> SegResNetModel:
-        """Return this model for a ``with`` block that closes it on exit."""
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        """Close the model."""
-        self.close()
 
 
 def load_model(
@@ -469,7 +460,7 @@ def _check_arguments(
 
     Returns the input files by channel, in network order, and the mask path.
     """
-    _check_precision(precision)
+    parse_precision(precision, PRECISIONS)
     sources = input_channels(image_paths, config.channels)
     if not isinstance(cast(object, streaming), bool):
         raise InvalidInputError("streaming must be true or false")
@@ -481,58 +472,28 @@ def _check_arguments(
     return sources, targets["mask"]
 
 
-def _check_precision(precision: Precision) -> None:
-    """Reject a precision the renal SegResNet does not implement."""
-    if precision not in {
-        "source-fp32",
-        "fast-fp32",
-        "fast-fp16",
-        "compensated-fp32",
-        "compensated-fp48",
-    }:
-        raise InvalidInputError(f"Unknown SegResNet precision {precision!r}")
-
-
 def preprocess_renal(volumes: list[Volume]) -> tuple[Float32Array, SpatialInverse]:
     """The renal bundle's ``preprocessing`` from ``EnsureChannelFirstd`` onward.
 
-    Each phase is reoriented to LPS and resampled to 0.8 mm. A later phase reuses
-    the first phase's output shape when its oriented grid matches (as ``Spacingd``
-    does across keys). Each phase is scaled from [-1000, 1000] HU to [0, 1]
-    and clipped before the channels are concatenated. Returns the
-    ``(1, 3, *spatial)`` float32 network input, with spatial axes in (L, P, S)
-    order, and the arterial key's inverse record.
+    The phases share the first phase's grid (see :func:`load_inputs`), so each one is
+    reoriented to LPS by the same axis moves and resampled to the same 0.8 mm grid.
+    Each phase is scaled from [-1000, 1000] HU to [0, 1] and clipped before the channels
+    are concatenated. Returns the ``(1, 3, *spatial)`` float32 network input, with
+    spatial axes in (L, P, S) order, and the inverse record.
     """
     channels: Float32Array | None = None
     record: SpatialInverse | None = None
-    first_shape: tuple[int, ...] | None = None
-    first_pixdim: Float64Array | None = None
-    output_shape: tuple[int, ...] | None = None
     for index, volume in enumerate(volumes):
-        oriented, affine = orient(volume.data[None], volume.affine, "LPS")
-        pixdim = affine_to_spacing(affine, 3)
-        if first_shape is None or first_pixdim is None:
-            first_shape, first_pixdim = oriented.shape[1:], pixdim
-            should_match = False
-        else:
-            should_match = first_shape == oriented.shape[1:] and np.allclose(
-                first_pixdim, pixdim, atol=1e-3
-            )
-        resampled, resampled_affine = spacing(
-            oriented,
-            affine,
-            _RENAL_SPACING,
-            spatial_size=output_shape if should_match else None,
-            backend="metal",
-        )
+        # Rounding decides a voxel axis's world direction at 45 degrees of obliquity. Reading
+        # it from each phase's own affine could turn phases of one grid in different ways.
+        oriented, affine = orient(volume.data[None], volumes[0].affine, "LPS")
+        resampled, resampled_affine = spacing(oriented, affine, _RENAL_SPACING, backend="metal")
         if channels is None:
-            output_shape = resampled.shape[1:]
-            channels = np.empty((len(volumes), *output_shape), dtype=np.float32)
-        elif resampled.shape[1:] != output_shape:
-            raise ValueError("Renal phases must share a resampled grid")
-        if record is None:
+            channels = np.empty((len(volumes), *resampled.shape[1:]), dtype=np.float32)
             resampling = transforms.Resampling(affine, oriented.shape[1:])
             record = SpatialInverse(axis_codes(volume.affine), resampling, resampled_affine)
+        elif resampled.shape[1:] != channels.shape[1:]:
+            raise ValueError("Renal phases must share a resampled grid")
         # Fill the final tensor one phase at a time to avoid a full concatenation.
         channels[index] = scale_intensity_range(resampled[0], -1000, 1000, 0.0, 1.0)
         del resampled, oriented
@@ -551,8 +512,10 @@ def _invert_and_threshold(
     logits: Float32Array, inverse: SpatialInverse
 ) -> np.ndarray[tuple[int, ...], np.dtype[np.bool_]]:
     """Invert spatial resampling and orientation on foreground logits, then threshold sigmoid."""
-    values, affine = transforms.invert_spacing(logits, inverse.affine, inverse.resampling)
-    values, _ = orient(values, affine, inverse.orientation)
+    values, _ = transforms.invert_spacing(logits, inverse.affine, inverse.resampling)
+    # Undo the recorded axis moves from an exact LPS grid. At 45 degrees of obliquity
+    # rounding could give the oriented affine other axis codes than the scan had.
+    values, _ = orient(values, np.diag([-1.0, -1.0, 1.0, 1.0]), inverse.orientation)
     # Preserve float32 sigmoid rounding at the threshold, including near-negative logits.
     return transforms.sigmoid_threshold_mask(values)
 

@@ -113,7 +113,6 @@ def _kernel(mx: MlxRuntime) -> MetalKernel:
         output_names=["Y"],
         header="#include <metal_simdgroup_matrix>\n",
         source=_SOURCE,
-        compile_options={"math_mode": "safe"},
     )
 
 
